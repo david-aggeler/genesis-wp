@@ -11,6 +11,9 @@ each capability is decided by an evidence rule over read-only values (function c
    Off means switched off, not missing (design_decision-2, revised 2026-10-27).
 4. Otherwise a running signal seen during the client's lifetime means present; else unknown.
 
+The external heater is the exception (owner decision 2026-12-13, requirement-54): it follows its
+enable coil 5 alone, present when on and absent when off, None or not read (RULE_ENABLE_COIL).
+
 ``Capability.enabled`` reports the enable coil separately: installed and switched on are
 different questions.
 
@@ -37,6 +40,7 @@ RULE_BUILT_IN = "built_in"  # part of every unit of a model that has its registe
 RULE_ANY_POSITIVE = "any_positive"  # present if any signal is above 0, absent if all read 0
 RULE_ANY_SET = "any_set"  # present if any signal is non-zero, else unknown
 RULE_SEEN_NONZERO = "seen_nonzero"  # unknown until a signal is seen non-zero, then present for the client's lifetime
+RULE_ENABLE_COIL = "enable_coil"  # present only with the enable coil on; off, None or not read is absent
 RULE_ANY_OF = "any_of"  # combined: present if any member is present, absent if all are absent, else unknown
 
 
@@ -134,8 +138,9 @@ CAPABILITY_RULES = (
         signals=("coil_enable_internal_additional_heater", "holding_enabled_immersion_heater"),
         built_in=(MODEL_STIEBEL_WPE_I_071,),
     ),
+    # No external heater unless its enable coil is on (owner decision 2026-12-13, design_decision-2, requirement-54).
     CapabilityRule(
-        "external_heater", enable="coil_enable_external_additional_heater",
+        "external_heater", enable="coil_enable_external_additional_heater", rule=RULE_ENABLE_COIL,
         include=("external_additional_heater", "external_heater"), exclude=("pool",),
     ),
     CapabilityRule(
@@ -267,6 +272,15 @@ def _seen_nonzero(rule, kind, data, seen, gates, result):
     return (PRESENT if rule.name in seen else UNKNOWN), evidence, None
 
 
+# DHF-REQ: genesis-wp/requirement-54
+def _enable_coil(rule, kind, data, seen, gates, result):
+    if not _enabled(rule.enable, kind):
+        return ABSENT, [], None
+    value = data.get(rule.enable)
+    enabled = value if isinstance(value, bool) else None
+    return (PRESENT if enabled else ABSENT), [_evidence(rule.enable, data)], enabled
+
+
 def _module_rule(rule, kind, data, seen, gates, result):
     return _module(rule, kind, data, seen)
 
@@ -277,6 +291,7 @@ _EVALUATORS = {
     RULE_BUILT_IN: _built_in,
     RULE_ANY_POSITIVE: _any_positive,
     RULE_ANY_SET: _any_set,
+    RULE_ENABLE_COIL: _enable_coil,
     RULE_ANY_OF: _any_of,
     RULE_SEEN_NONZERO: _seen_nonzero,
 }

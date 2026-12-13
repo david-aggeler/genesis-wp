@@ -152,6 +152,8 @@ def _special(rule: lib.CapabilityRule, kind: str, on: bool) -> dict[str, int]:
         return {}
     if rule.rule == lib.RULE_ANY_POSITIVE:
         return _meter(rule, kind, on)
+    if rule.rule == lib.RULE_ENABLE_COIL:
+        return {rule.enable: int(on)} if _enabled(rule.enable, kind) else {}
     if not on:
         # RULE_ANY_SET / RULE_SEEN_NONZERO: all-zero signals read as unknown, never absent.
         raise CapabilityError(

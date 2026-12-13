@@ -6,7 +6,7 @@ import pytest
 
 from genesis_wp import ABSENT, PRESENT, UNKNOWN, ThermiaGenesis
 from genesis_wp.capabilities import (
-    CAPABILITY_RULES, RULE_ANY_OF, RULE_ANY_SET, RULE_BUILT_IN, RULE_MODULE, STATES, evaluate, gated_registers,
+    CAPABILITY_RULES, RULE_ANY_OF, RULE_ANY_SET, RULE_BUILT_IN, RULE_ENABLE_COIL, RULE_MODULE, STATES, evaluate, gated_registers,
 )
 from genesis_wp.const import MODEL_CALIBRA_RXT, MODEL_INVERTER, MODEL_MEGA, MODEL_STIEBEL_WPE_I_071, REGISTERS
 
@@ -128,8 +128,10 @@ async def test_captured_plant_capabilities(start_emulator):
     }
     # Switched off without a sensor that proves absence: unknown, not absent (design_decision-2, 2026-10-27)
     assert {n for n, s in states.items() if s == UNKNOWN} == {
-        "smart_grid", "external_heater", "passive_cooling", "cooling",
+        "smart_grid", "passive_cooling", "cooling",
     }
+    # coil 5 off: no external heater (owner decision 2026-12-13, design_decision-2, requirement-54)
+    assert states["external_heater"] == ABSENT
     # input 45 reads its not-fitted sentinel (source correction, owner decision 2026-11-19)
     for name in ("hot_water", "pool", "active_cooling", "room_sensor", "electric_meter", "hot_gas_recovery"):
         assert states[name] == ABSENT, name
@@ -243,19 +245,35 @@ def test_heater_members_gate_disjoint_registers_and_the_parent_only_their_union(
 def test_internal_heater_is_built_into_the_wpe_i_only():
     wpe = evaluate(MODEL_STIEBEL_WPE_I_071, {})
     assert wpe["internal_heater"].state == PRESENT and wpe["internal_heater"].rule == RULE_BUILT_IN
-    assert wpe["external_heater"].state == UNKNOWN and wpe["external_heater"].rule == RULE_MODULE
+    assert wpe["external_heater"].state == ABSENT and wpe["external_heater"].rule == RULE_ENABLE_COIL
     assert wpe["additional_heater"].state == PRESENT and wpe["additional_heater"].rule == RULE_ANY_OF
     mega = evaluate(MODEL_MEGA, {})
     assert mega["internal_heater"].state == UNKNOWN and mega["internal_heater"].rule == RULE_ANY_SET
     assert evaluate(MODEL_INVERTER, {"coil_enable_internal_additional_heater": True})["internal_heater"].state == PRESENT
 
 
-# DHF-REQ: genesis-wp/requirement-13
-def test_external_heater_follows_its_enable_coil():
-    on = evaluate(MODEL_STIEBEL_WPE_I_071, {"coil_enable_external_additional_heater": True})["external_heater"]
-    assert on.state == PRESENT and on.enabled is True
-    off = evaluate(MODEL_STIEBEL_WPE_I_071, {"coil_enable_external_additional_heater": False})["external_heater"]
-    assert off.state == UNKNOWN and off.enabled is False  # switched off, not missing (design_decision-2)
+COIL_5 = "coil_enable_external_additional_heater"
+
+
+# DHF-REQ: genesis-wp/requirement-54  DHF-TEST: genesis-wp/ac-219
+@pytest.mark.parametrize("kind", ALL_MODELS)
+@pytest.mark.parametrize("data, state, enabled, evidence", [
+    ({COIL_5: True}, PRESENT, True, "coil 5 coil_enable_external_additional_heater = 1"),
+    ({COIL_5: False}, ABSENT, False, "coil 5 coil_enable_external_additional_heater = 0"),
+    ({COIL_5: None}, ABSENT, None, "coil 5 coil_enable_external_additional_heater = not fitted"),
+    ({}, ABSENT, None, "coil 5 coil_enable_external_additional_heater not read"),
+])
+def test_external_heater_is_present_only_with_coil_5_on(kind, data, state, enabled, evidence):
+    assert REGISTERS[COIL_5][kind]
+    cap = evaluate(kind, data)["external_heater"]
+    assert (cap.state, cap.enabled, cap.rule) == (state, enabled, RULE_ENABLE_COIL)
+    assert cap.evidence == (evidence,)
+
+
+# DHF-REQ: genesis-wp/requirement-54  DHF-TEST: genesis-wp/ac-219
+def test_an_override_still_replaces_the_external_heater_state():
+    cap = evaluate(MODEL_STIEBEL_WPE_I_071, {COIL_5: False}, overrides={"external_heater": PRESENT})["external_heater"]
+    assert cap.state == PRESENT and cap.overridden
 
 
 @pytest.mark.parametrize("profile", PROFILES)
