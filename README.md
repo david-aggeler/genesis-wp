@@ -109,6 +109,24 @@ No register reports the mixing valve's position (input 43 is a control output, n
   - the hot-port flow falls outside 0 … circuit flow.
 - **Accuracy:** the legs inherit every uncertainty of the return estimate and scale with the configured circuit flow.
 
+#### Heating circuit 2 room set point
+
+Heating circuit 2's room set point has no register; only its effect is visible. A change moves all seven HC2 curve points (holding 109–115) by the same whole kelvin, 1 K per K, rounded half to even against a reference the controller keeps hidden. `derive_hc2_room_set_point` inverts that rule against a calibration pair you supply once:
+
+```python
+from genesis_wp.derived import derive_hc2_room_set_point, hc2_room_set_point_reference
+
+reference = hc2_room_set_point_reference(thermia.data, 21.0)  # the value the display shows now
+result = derive_hc2_room_set_point(thermia.data, reference)   # on every later update
+result.value, result.low, result.high, result.resolution      # °C, °C, °C, K
+```
+
+- **Value:** reference set point + the common whole-kelvin shift of holding 109–115. Key `derived_hc2_room_set_point`, unit °C.
+- **Accuracy:** resolution 1 K, bounds value ± 1 K. The rounding hides up to 0.5 K, and the hidden reference can sit 0.5 K from the displayed value when you calibrate.
+- **Persist the reference:** it is one set point and seven curve points (`room_set_point`, `curve`); rebuild it with `Hc2RoomSetPointReference(room_set_point, curve)`.
+- **Fail closed:** `value`, `low` and `high` are `None` with a `reason` when there is no reference or a curve point is missing or not finite. If someone edits single curve points, the shift is no longer uniform: the result is `None`, a WARNING says so, and you calibrate again.
+- **Errors:** bad data never raises. `hc2_room_set_point_reference` raises `ValueError` for a missing curve point or a set point that is not a finite number.
+
 ### Read-only by default
 
 A client refuses every write (`async_set`) with `GenesisReadOnlyError` before anything is sent to the heat pump. To write, construct it with `read_only=False`; the setting cannot be changed afterwards.
