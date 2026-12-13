@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+
 import pytest
 
 from genesis_wp import register_category, register_concerns, register_group, register_role
@@ -92,3 +95,34 @@ def test_every_enabled_register_has_a_role(kind):
 ])
 def test_register_roles(name, role):
     assert register_role(name) == role
+
+
+# Registers that serve the whole heating system, split from Stiebel §2.2 "Heizen / Heizkreis1" (requirement-55).
+HEATING_SYSTEM = {
+    "coil_enable_system_circulation_pump", "dinput_system_circulation_pump_control_signal",
+    "dinput_heating_season_active", "holding_heating_season_stop_temperature",
+    "input_selected_heat_curve", *(f"input_heat_curve_x_coordinate_{i}" for i in range(1, 8)),
+    "input_calculated_heating_demand", "input_desired_gear_for_heating",
+}
+# sha256 of the sorted JSON {name: category} over every register, and {name: group} over every register
+# outside HEATING_SYSTEM, taken on main at 0.4.2 before the split.
+CATEGORIES_BEFORE = "817525672e0c2b02c36c7d8a42a0d68934f4a90597e0a6e109fce4dfd9157e0b"
+OTHER_GROUPS_BEFORE = "0c542329c512ec3461b83d590a5464a1d68abf9a52d96ebf0b91288be4ee2c02"
+
+
+def _digest(mapping: dict) -> str:
+    return hashlib.sha256(json.dumps(mapping, sort_keys=True).encode()).hexdigest()
+
+
+# DHF-REQ: genesis-wp/requirement-55  DHF-TEST: genesis-wp/ac-221
+def test_heating_system_group_holds_exactly_the_plant_wide_heating_rows():
+    assert len(HEATING_SYSTEM) == 14
+    assert {name for name in REGISTERS if register_group(name) == "heating_system"} == HEATING_SYSTEM
+    assert GROUP_CATEGORY["heating_system"] == "heating_system"
+
+
+# DHF-REQ: genesis-wp/requirement-55  DHF-TEST: genesis-wp/ac-221
+def test_the_split_changes_no_category_and_no_other_group():
+    assert _digest({name: register_category(name) for name in sorted(REGISTERS)}) == CATEGORIES_BEFORE
+    others = {name: register_group(name) for name in sorted(REGISTERS) if name not in HEATING_SYSTEM}
+    assert _digest(others) == OTHER_GROUPS_BEFORE

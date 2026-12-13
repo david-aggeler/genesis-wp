@@ -7,7 +7,11 @@ Two levels per register, both register data:
   the Thermia address-list text, then the library name). Broad sections are refined into
   the heat pump's circuits (brine, condenser, refrigerant, compressor). Stiebel section 2.12
   "Steuerung Stromaufnahme" is its own group, power_consumption_control, with the
-  smart-grid state (input 82) by description. A register has the same group on every model.
+  smart-grid state (input 82) by description. Stiebel section 2.2 "Heizen / Heizkreis1" is
+  split: rows that serve the whole heating system (system circulation pump, heating season
+  and limit, shared base curve and its outdoor points, calculated heating demand, desired
+  heating gear) form the group heating_system, the rest stays heating_circuit_1
+  (requirement-55). A register has the same group on every model.
 - **category**: the reference code both documents print per row ("Bezug auf" /
   "Reference to"); rows without one are controller-wide. A register no Genesis 17
   document lists takes the category of its group.
@@ -34,6 +38,7 @@ CATEGORY_CONTROLLER = "controller"
 
 # Group -> category. The keys are the group vocabulary.
 GROUP_CATEGORY = {
+    "heating_system": CATEGORY_HEATING_SYSTEM,
     "heating_circuit_1": CATEGORY_HEATING_SYSTEM,
     "additional_heater": CATEGORY_HEATING_SYSTEM,
     "heating_circuit_2": CATEGORY_ADDITIONAL_HEATING_CIRCUITS,
@@ -79,7 +84,7 @@ REGISTER_GROUPS = {
     "coil_enable_mix_valve_5": "system",
     "coil_enable_brine_out_monitoring": "brine_circuit",
     "coil_enable_brine_pump_continuous_operation": "brine_circuit",
-    "coil_enable_system_circulation_pump": "heating_circuit_1",
+    "coil_enable_system_circulation_pump": "heating_system",
     "coil_enable_dew_point_calculation": "refrigerant_circuit",
     "coil_enable_anti_legionella": "system",
     "coil_enable_additional_heater_only": "additional_heater",
@@ -195,11 +200,11 @@ REGISTER_GROUPS = {
     "dinput_external_additional_heater_control_signal": "additional_heater",
     "dinput_mix_valve_1_circulation_pump_control_signal": "heating_circuit_2",
     "dinput_condenser_pump_on_off_control": "condenser_circuit",
-    "dinput_system_circulation_pump_control_signal": "heating_circuit_1",
+    "dinput_system_circulation_pump_control_signal": "heating_system",
     "dinput_hot_gas_circulation_pump_control_signal": "hot_gas_recovery",
     "dinput_brine_pump_on_off_control": "brine_circuit",
     "dinput_external_heater_circulation_pump_control_signal": "additional_heater",
-    "dinput_heating_season_active": "heating_circuit_1",
+    "dinput_heating_season_active": "heating_system",
     "dinput_external_additional_heater_active": "additional_heater",
     "dinput_internal_additional_heater_active": "additional_heater",
     "dinput_hgw_regulation_control_signal": "hot_gas_recovery",
@@ -245,15 +250,15 @@ REGISTER_GROUPS = {
     "input_tap_water_lower_temperature": "hot_water",
     "input_tap_water_weighted_temperature": "hot_water",
     "input_system_supply_line_calculated_set_point": "heating_circuit_1",
-    "input_selected_heat_curve": "heating_circuit_1",
-    "input_heat_curve_x_coordinate_1": "heating_circuit_1",
-    "input_heat_curve_x_coordinate_2": "heating_circuit_1",
-    "input_heat_curve_x_coordinate_3": "heating_circuit_1",
-    "input_heat_curve_x_coordinate_4": "heating_circuit_1",
-    "input_heat_curve_x_coordinate_5": "heating_circuit_1",
-    "input_heat_curve_x_coordinate_6": "heating_circuit_1",
-    "input_heat_curve_x_coordinate_7": "heating_circuit_1",
-    "input_calculated_heating_demand": "heating_circuit_1",
+    "input_selected_heat_curve": "heating_system",
+    "input_heat_curve_x_coordinate_1": "heating_system",
+    "input_heat_curve_x_coordinate_2": "heating_system",
+    "input_heat_curve_x_coordinate_3": "heating_system",
+    "input_heat_curve_x_coordinate_4": "heating_system",
+    "input_heat_curve_x_coordinate_5": "heating_system",
+    "input_heat_curve_x_coordinate_6": "heating_system",
+    "input_heat_curve_x_coordinate_7": "heating_system",
+    "input_calculated_heating_demand": "heating_system",
     "input_cooling_season_integral_value": "system",
     "input_condenser_circulation_pump_speed": "condenser_circuit",
     "input_mix_valve_1_supply_line_temperature": "heating_circuit_2",
@@ -342,7 +347,7 @@ REGISTER_GROUPS = {
     "input_p_value_for_compressor_on_off_buffer_tank": "compressor",
     "input_mix_valve_cooling_opening_degree": "cooling",
     "input_desired_gear_for_tap_water": "hot_water",
-    "input_desired_gear_for_heating": "heating_circuit_1",
+    "input_desired_gear_for_heating": "heating_system",
     "input_desired_gear_for_cooling": "cooling",
     "input_desired_gear_for_pool": "pool",
     "input_number_of_available_secondaries_genesis": "system",
@@ -377,7 +382,7 @@ REGISTER_GROUPS = {
     "holding_set_point_heat_curve_y_5": "heating_circuit_1",
     "holding_set_point_heat_curve_y_6": "heating_circuit_1",
     "holding_set_point_heat_curve_y_7": "heating_circuit_1",
-    "holding_heating_season_stop_temperature": "heating_circuit_1",
+    "holding_heating_season_stop_temperature": "heating_system",
     "holding_start_temperature_tap_water": "hot_water",
     "holding_stop_temperature_tap_water": "hot_water",
     "holding_minimum_allowed_gear_in_heating": "compressor",
