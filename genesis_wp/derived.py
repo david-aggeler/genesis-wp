@@ -47,6 +47,17 @@ position, and mass balance gives the rest::
 T33 stands for the temperature at the hot inlet (TR9 port B): it sits at the T-piece, so while
 the compressor runs it is the mixed value of condenser output and buffer top water.
 
+:func:`derive_hc2_room_set_point` derives the heating circuit 2 room set point, which has no
+register (requirement-53). A room set point change moves all seven HC2 curve points (holding
+109-115) by the same whole kelvin, 1 K per K, rounded half to even against a reference the
+controller keeps hidden (formal_review-3). Against a calibration pair the consumer supplies
+(the set point shown on the display and the curve at that moment)::
+
+    value = reference set point + uniform whole-kelvin shift of holding 109-115
+
+Resolution is 1 K. The rounding hides up to 0.5 K and the hidden reference can sit 0.5 K off
+the displayed value at calibration, so the bounds are value ± 1 K.
+
 The module performs no Modbus I/O: the consumer feeds it the dicts ``ThermiaGenesis``
 returns, with a monotonic timestamp, and owns the estimator's state. It never raises on data.
 """
@@ -75,6 +86,13 @@ from .const import (
     ATTR_INPUT_CURRENT_CONSUMED_POWER,
     ATTR_INPUT_CURRENT_POWER_OUTPUT,
     ATTR_INPUT_BUFFER_TANK_TEMPERATURE,
+    ATTR_HOLDING_SET_POINT_CURVE_Y_COORDINATE_1_MIX_VALVE_1,
+    ATTR_HOLDING_SET_POINT_CURVE_Y_COORDINATE_2_MIX_VALVE_1,
+    ATTR_HOLDING_SET_POINT_CURVE_Y_COORDINATE_3_MIX_VALVE_1,
+    ATTR_HOLDING_SET_POINT_CURVE_Y_COORDINATE_4_MIX_VALVE_1,
+    ATTR_HOLDING_SET_POINT_CURVE_Y_COORDINATE_5_MIX_VALVE_1,
+    ATTR_HOLDING_SET_POINT_CURVE_Y_COORDINATE_6_MIX_VALVE_1,
+    ATTR_HOLDING_SET_POINT_CURVE_Y_COORDINATE_7_MIX_VALVE_1,
     ATTR_INPUT_MIX_VALVE_1_SUPPLY_LINE_TEMPERATURE,
     ATTR_INPUT_SYSTEM_SUPPLY_LINE_TEMPERATURE,
 )
@@ -91,13 +109,13 @@ CALIBRATION_WEIGHT = 0.1
 PUMP_RANGE = (0.0, 100.0)
 
 
-def _is_number(value) -> bool:
+def _is_finite(value) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
 def _finite(value) -> float | None:
     """``value`` as a float when it is a finite number, else None (also for an int too large for a float)."""
-    if not _is_number(value):
+    if not _is_finite(value):
         return None
     try:
         number = float(value)
@@ -634,3 +652,114 @@ def _window_sums(window) -> tuple[float, float, float, float | None, float]:
         if condenser_time is not None:
             condenser_time = None if current.condenser_flow is None else condenser_time + current.condenser_flow * dt
     return energy, supply_time, inlet_time, condenser_time, duration
+
+
+# Heating circuit 2 room set point (requirement-53)
+
+DERIVED_HC2_ROOM_SET_POINT = "derived_hc2_room_set_point"
+#: HC2 curve points, holding 109-115, in address order (outdoor 17 … -25 °C).
+HC2_CURVE = (
+    ATTR_HOLDING_SET_POINT_CURVE_Y_COORDINATE_1_MIX_VALVE_1,
+    ATTR_HOLDING_SET_POINT_CURVE_Y_COORDINATE_2_MIX_VALVE_1,
+    ATTR_HOLDING_SET_POINT_CURVE_Y_COORDINATE_3_MIX_VALVE_1,
+    ATTR_HOLDING_SET_POINT_CURVE_Y_COORDINATE_4_MIX_VALVE_1,
+    ATTR_HOLDING_SET_POINT_CURVE_Y_COORDINATE_5_MIX_VALVE_1,
+    ATTR_HOLDING_SET_POINT_CURVE_Y_COORDINATE_6_MIX_VALVE_1,
+    ATTR_HOLDING_SET_POINT_CURVE_Y_COORDINATE_7_MIX_VALVE_1,
+)
+#: Resolution of the derived value [K]: the controller moves the curve in whole kelvin.
+HC2_ROOM_SET_POINT_RESOLUTION = 1.0
+#: Half-width of the bounds [K]: 0.5 K hidden by rounding plus 0.5 K of hidden reference offset.
+HC2_ROOM_SET_POINT_TOLERANCE = 1.0
+#: Largest deviation [K] from a common whole-kelvin shift still read as one (scale 100 registers).
+_SHIFT_TOLERANCE = 0.005
+
+
+@dataclass(frozen=True)
+class Hc2RoomSetPointReference:
+    """A calibration pair: the HC2 room set point shown on the display [°C] and holding 109-115 then [°C]."""
+
+    room_set_point: float
+    curve: tuple[float, ...]
+
+    def __post_init__(self) -> None:
+        if _finite(self.room_set_point) is None:
+            raise ValueError(f"room_set_point must be a finite number, got {self.room_set_point!r}")
+        curve = tuple(self.curve)
+        if len(curve) != len(HC2_CURVE) or any(_finite(point) is None for point in curve):
+            raise ValueError(f"curve must be {len(HC2_CURVE)} finite numbers (holding 109-115), got {self.curve!r}")
+        object.__setattr__(self, "curve", tuple(float(point) for point in curve))
+
+
+@dataclass(frozen=True)
+class Hc2RoomSetPoint:
+    """The derived HC2 room set point [°C] with its bounds; value, low and high are None with a ``reason``."""
+
+    value: float | None
+    low: float | None
+    high: float | None
+    resolution: float = HC2_ROOM_SET_POINT_RESOLUTION
+    reason: str | None = None
+    unit = "°C"
+
+
+def _no_room_set_point(reason: str) -> Hc2RoomSetPoint:
+    _LOGGER.debug("hc2 room set point: None, %s", reason)
+    return Hc2RoomSetPoint(None, None, None, HC2_ROOM_SET_POINT_RESOLUTION, reason)
+
+
+def _read_curve(data: Mapping) -> tuple[tuple[float, ...] | None, str | None]:
+    """Holding 109-115 from ``data``, or None and the first key that is missing or not finite."""
+    points = []
+    for key in HC2_CURVE:
+        point = _finite(data.get(key))
+        if point is None:
+            return None, key
+        points.append(point)
+    return tuple(points), None
+
+
+def hc2_room_set_point_reference(data: Mapping, room_set_point) -> Hc2RoomSetPointReference:
+    """A reference from an update dict and the HC2 room set point shown on the display [°C].
+
+    Raises ValueError when a curve point is missing or not finite, or the set point is not a finite number.
+    """
+    if _finite(room_set_point) is None:
+        raise ValueError(f"room_set_point must be a finite number, got {room_set_point!r}")
+    curve, missing = _read_curve(data)
+    if curve is None:
+        raise ValueError(f"{missing} is missing or not finite: {data.get(missing)!r}")
+    return Hc2RoomSetPointReference(float(room_set_point), curve)
+
+
+def _uniform_shift(curve: tuple[float, ...], reference: tuple[float, ...]) -> tuple[int | None, str | None]:
+    """The common whole-kelvin shift of ``curve`` against ``reference``, or None and why not."""
+    differences = [now - then for now, then in zip(curve, reference)]
+    if max(differences) - min(differences) > 2 * _SHIFT_TOLERANCE:
+        return None, f"shift not uniform across holding 109-115: {[round(d, 2) for d in differences]} K"
+    mean = sum(differences) / len(differences)
+    shift = round(mean)
+    if abs(mean - shift) > _SHIFT_TOLERANCE:
+        return None, f"shift {mean:.2f} K is not a whole kelvin"
+    return shift, None
+
+
+# DHF-REQ: genesis-wp/requirement-53
+def derive_hc2_room_set_point(data: Mapping, reference: Hc2RoomSetPointReference | None) -> Hc2RoomSetPoint:
+    """The heating circuit 2 room set point [°C] from the HC2 curve shift against ``reference``.
+
+    Never raises on data and never guesses: without a reference, with a curve point missing or not
+    finite, or with a curve that no longer differs from the reference by one whole kelvin (edited
+    point by point; logged at WARNING, calibrate again), value, low and high are None with a reason.
+    """
+    if reference is None:
+        return _no_room_set_point("no reference: calibrate with the set point shown on the display")
+    curve, missing = _read_curve(data)
+    if curve is None:
+        return _no_room_set_point(f"{missing} is missing or not finite")
+    shift, why = _uniform_shift(curve, reference.curve)
+    if shift is None:
+        _LOGGER.warning("hc2 room set point: the curve no longer matches the reference (%s); calibrate again", why)
+        return Hc2RoomSetPoint(None, None, None, HC2_ROOM_SET_POINT_RESOLUTION, why)
+    value = reference.room_set_point + shift
+    return Hc2RoomSetPoint(value, value - HC2_ROOM_SET_POINT_TOLERANCE, value + HC2_ROOM_SET_POINT_TOLERANCE)
