@@ -76,7 +76,7 @@ async def test_selection_never_touches_the_packaged_profile(start_emulator):
     ("active_cooling", True), ("active_cooling", False), ("passive_cooling", True),
     ("hot_gas_recovery", True), ("hot_gas_recovery", False), ("room_sensor", True), ("room_sensor", False),
     ("electric_meter", True), ("electric_meter", False), ("smart_grid", True), ("internal_heater", True),
-    ("external_heater", True), ("ksm", True),
+    ("external_heater", True), ("external_heater", False), ("ksm", True),
 ])
 async def test_every_selectable_capability_is_detected_as_selected(start_emulator, name, on):
     emu = await start_emulator(PROFILE_615, capabilities={name: on})
@@ -99,7 +99,6 @@ async def test_switched_off_modules_stay_absent_with_dynamics(start_emulator, na
     ({"ksm": False}, "built into"),
     ({"smart_grid": False}, "cannot be switched off"),
     ({"internal_heater": False}, "built into"),
-    ({"external_heater": False}, "cannot be switched off"),
     ({"additional_heater": False}, "built into"),
     ({"additional_heater": True}, "switch on one of those"),
 ])
@@ -137,3 +136,13 @@ def test_off_is_rejected_where_detection_cannot_show_absence(name):
 def test_cooling_on_is_ambiguous():
     with pytest.raises(CapabilityError, match="active_cooling or passive_cooling"):
         Emulator(get_profile(PROFILE_615), port=0, capabilities={"cooling": True})
+
+
+# DHF-REQ: genesis-wp/requirement-54  DHF-TEST: genesis-wp/ac-220
+@pytest.mark.parametrize("selection, state", [({}, ABSENT), ({"external_heater": False}, ABSENT),
+                                              ({"external_heater": True}, PRESENT)])
+async def test_external_heater_follows_coil_5_on_the_captured_plant(start_emulator, selection, state):
+    emu = await start_emulator(PROFILE_615, capabilities=selection)
+    capabilities = (await detected(emu)).capabilities
+    assert capabilities["external_heater"].state == state
+    assert capabilities["additional_heater"].state == PRESENT  # the built-in heater
