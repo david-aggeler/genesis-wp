@@ -63,8 +63,8 @@ BLOCK_OF = {
     REG_INPUT: "input_registers",
 }
 
-# Inverse of the status decoding in genesis_wp ThermiaGenesis._get_data. "OFF" is also what the
-# library returns for unknown raw values, so a decoded "OFF" maps back to 0.
+# Inverse of the upstream status decoding the 2026-10-22 captures carry. "OFF" is also what that
+# decoding returned for unknown raw values, so a decoded "OFF" maps back to 0.
 STATUS_RAW = {
     "OFF": 0,
     "Manual Operation": 1,
@@ -152,7 +152,8 @@ def to_raw(name: str, value) -> dict[int, int]:
     if datatype == TYPE_BIT:
         return {address: 1 if value in (True, "True", 1) else 0}
     if datatype == TYPE_STATUS:
-        return {address: STATUS_RAW[value]}
+        # Captures since requirement-56 carry the raw code; older ones the upstream display text.
+        return {address: value if isinstance(value, int) else STATUS_RAW[value]}
     raw = round(float(value) * scale)
     if datatype in (TYPE_LONG, TYPE_LONG_LE):
         raw &= 0xFFFFFFFF
