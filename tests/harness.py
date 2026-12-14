@@ -60,6 +60,15 @@ NOT_USED_ON_UNIT = frozenset({"input_buffer_tank_charge_set_point"})
 INVALID_ON_UNIT = frozenset({"holding_outdoor_temperature_sensor"})
 
 
+# The capture's library decoded the demand registers to display text; since requirement-56 the
+# library reports the raw code. Capture-era text -> raw code; "OFF" is left out because the upstream
+# table also used it for unknown codes, so a capture reading "OFF" fails here instead of guessing.
+CAPTURED_STATUS_CODES = {
+    "Manual Operation": 1, "Defrost": 2, "Hot water": 3, "Heat": 4, "Cool": 5, "Pool": 6,
+    "Anti legionella": 7, "Standby": 98, "No demand": 99,
+}
+
+
 # Registers added to the WPE-I model after the capture (change_request-8): name -> (block, address).
 # Expected values are the profile's raw values decoded with the register's scale and sign.
 ADDED_WPE_I_REGISTERS = {
@@ -87,7 +96,8 @@ def expected_library_values(profile: str) -> dict:
     "not fitted" sensors and registers whose declared condition is unmet as None instead of 200.0.
     """
     raw = json.loads((FIXTURES / "library_values" / f"{profile}.json").read_text())
-    expected = {name: value for name, value in raw.items() if value is not None}
+    expected = {name: CAPTURED_STATUS_CODES[value] if isinstance(value, str) else value
+                for name, value in raw.items() if value is not None}
     for name in NOT_FITTED_ON_UNIT:
         assert expected[name] == 200.0, f"{name}: capture no longer reads the sentinel"
         expected[name] = None

@@ -5,7 +5,8 @@ from __future__ import annotations
 import pytest
 
 from genesis_wp.emulator import heating
-from genesis_wp.emulator.heating import interpolate
+from genesis_wp.emulator.compressor import DEMAND_HEAT
+from genesis_wp.emulator.heating import DEMAND_PASSIVE_COOLING as PASSIVE_COOLING, interpolate
 
 from ..harness import PROFILE_615, emulator_client
 
@@ -269,12 +270,12 @@ async def test_writing_cool_mode_starts_passive_cooling(start_emulator):
     emu = await dynamic(start_emulator, 8.75)
     emu.step()
     before = await read_cooling(emu)
-    assert before["input_first_prioritised_demand"] != "Passive cooling"
+    assert before["input_first_prioritised_demand"] != PASSIVE_COOLING
     assert not before["dinput_indication_when_mixing_valve_1_is_producing_passive_cooling"]
     await write(emu, coil_enable_passive_cooling=1, holding_selected_mode_mixing_valve_1=1)
     emu.step()
     after = await read_cooling(emu)
-    assert after["input_first_prioritised_demand"] == "Passive cooling"
+    assert after["input_first_prioritised_demand"] == PASSIVE_COOLING
     assert after["dinput_indication_when_mixing_valve_1_is_producing_passive_cooling"]
     assert after["input_desired_temperature_distribution_circuit_mix_valve_1"] == 21.0
     emu.step(10)
@@ -291,24 +292,24 @@ async def test_auto_mode_cools_from_the_season_start(start_emulator, outdoor, co
     assert emu.profile.blocks["holding_registers"].value(303) == 2500
     emu.step()
     demand = (await read_cooling(emu))["input_first_prioritised_demand"]
-    assert (demand == "Passive cooling") is cooling
+    assert (demand == PASSIVE_COOLING) is cooling
 
 
 async def test_cool_mode_without_passive_cooling_enabled_keeps_heating(start_emulator):
     emu = await dynamic(start_emulator, 26.0)
     await write(emu, holding_selected_mode_mixing_valve_1=1)
     emu.step()
-    assert (await read_cooling(emu))["input_first_prioritised_demand"] != "Passive cooling"
+    assert (await read_cooling(emu))["input_first_prioritised_demand"] != PASSIVE_COOLING
 
 
 async def test_switching_back_to_heat_restores_the_captured_state(start_emulator):
     emu = await dynamic(start_emulator, 8.75, overrides={("coils", 33): 1, ("holding_registers", 298): 1})
     emu.step()
-    assert (await read_cooling(emu))["input_first_prioritised_demand"] == "Passive cooling"
+    assert (await read_cooling(emu))["input_first_prioritised_demand"] == PASSIVE_COOLING
     await write(emu, holding_selected_mode_mixing_valve_1=0)
     emu.step()
     data = await read_cooling(emu)
-    assert data["input_first_prioritised_demand"] == "Heat"
+    assert data["input_first_prioritised_demand"] == DEMAND_HEAT
     assert not data["dinput_indication_when_mixing_valve_1_is_producing_passive_cooling"]
 
 

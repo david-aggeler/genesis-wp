@@ -67,3 +67,23 @@ async def test_second_full_update_on_the_same_client(start_emulator):
         await client.close()
     assert second == first
     assert len(emu.requests) == 2 * EXPECTED_REQUESTS
+
+
+# DHF-REQ: genesis-wp/requirement-56  DHF-TEST: genesis-wp/ac-225
+@pytest.mark.parametrize("profile", PROFILES)
+async def test_no_enum_register_reads_as_text(start_emulator, profile):
+    from genesis_wp.const import KEY_ENUM, REGISTERS
+
+    emu = await start_emulator(profile)
+    client = emulator_client(emu.host, port=emu.port, kind=emu.profile.model, delay=0)
+    try:
+        data = await client.async_update()
+    finally:
+        await client.close()
+    names = [n for n, meta in REGISTERS.items() if meta[client._kind] and meta.get(KEY_ENUM, {}).get(client._kind)]
+    assert len(names) == 15
+    for name in names:
+        value = data[name]
+        assert value is None or type(value) is int, (name, value)
+        if value is not None:
+            assert client.labels[name].raw == value

@@ -54,12 +54,6 @@ def transitions(rows):
             for i in range(1, len(rows)) if rows[i][SIGNAL] != rows[i - 1][SIGNAL]]
 
 
-def demand_raw(value):
-    """Input 1 as raw: the library may decode it to a label."""
-    labels = {"Heat": compressor.DEMAND_HEAT, "No demand": compressor.DEMAND_NONE}
-    return labels.get(value, value)
-
-
 def test_cycling_needs_dynamics():
     with pytest.raises(ValueError, match="dynamics"):
         Emulator(get_profile(PROFILE_615), port=0, compressor_cycling=True)
@@ -105,7 +99,7 @@ async def test_stop_and_start_signatures(start_emulator):
     assert all(row[OK] == (row[BLOCK] == 0) for row in rows[stop:start])
     for row in rows:
         expected = (compressor.DEMAND_HEAT, 8) if row[SIGNAL] else (compressor.DEMAND_NONE, 1024)
-        assert (demand_raw(row[DEMAND]), row[STATUS]) == expected
+        assert (row[DEMAND], row[STATUS]) == expected
     run = rows[start:start + 21]
     assert [row[OK] for row in run] == [False] * 20 + [True]
 

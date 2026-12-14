@@ -629,11 +629,11 @@ ATTR_HOLDING_SELECTED_MODE_MIXING_VALVE_1 = "holding_selected_mode_mixing_valve_
 ATTR_HOLDING_ENABLED_IMMERSION_HEATER = "holding_enabled_immersion_heater"
 
 # Demand registers (prioritized and queued demand), Genesis 17 footnote *1 in the Stiebel WPE-I document
-# 372257-47978-0071 and the Thermia Genesis 17.1 protocol. Display strings kept from upstream; 8 and 100 added.
-# Legacy models have no document and keep the upstream decoding in the client.
+# 372257-47978-0071 and the Thermia Genesis 17.1 protocol, as snake_case keys like every other enum table
+# (requirement-56). Legacy models have no document and keep the upstream decoding in the client.
 DEMAND_LABELS_G17 = {
-    1: "Manual Operation", 2: "Defrost", 3: "Hot water", 4: "Heat", 5: "Cool", 6: "Pool",
-    7: "Anti legionella", 8: "Passive cooling", 98: "Standby", 99: "No demand", 100: "OFF",
+    1: "manual_operation", 2: "defrost", 3: "hot_water", 4: "heat", 5: "cool", 6: "pool",
+    7: "anti_legionella", 8: "passive_cooling", 98: "standby", 99: "no_demand", 100: "off",
 }
 DEMAND_ENUM = {MODEL_CALIBRA_RXT: DEMAND_LABELS_G17, MODEL_STIEBEL_WPE_I_071: DEMAND_LABELS_G17}
 

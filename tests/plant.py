@@ -18,6 +18,7 @@ from modbus_connection import ModbusConnectionError, ModbusTcpParams, ModbusTime
 
 from genesis_wp import EnumValue, ThermiaGenesis
 from genesis_wp.const import (
+    KEY_ENUM,
     KEY_DATATYPE,
     KEY_NOT_FITTED,
     KEY_SCALE,
@@ -187,7 +188,7 @@ def every_register_reads(s: Snapshot) -> list[str]:
 
 
 def values_have_their_declared_type(s: Snapshot) -> list[str]:
-    """Bits are booleans, status registers labels, numbers numbers; None only for a declared sentinel
+    """Bits are booleans, enum codes ints (status text only without an enum table), numbers numbers; None only for a declared sentinel
     or a declared validity condition the same read does not meet."""
     wrong = (_type_error(name, value, s.data) for name, value in s.data.items())
     return [error for error in wrong if error]
@@ -201,6 +202,8 @@ def _type_error(name: str, value, data: dict) -> str | None:
         return None if declared else f"{name}: None without a declared not-fitted sentinel or unmet condition"
     if kind == TYPE_BIT:
         return None if isinstance(value, bool) else f"{name}: {value!r} is not a boolean"
+    if meta.get(KEY_ENUM, {}).get(WPE_I_KIND) is not None:  # requirement-56: the raw code
+        return None if type(value) is int else f"{name}: {value!r} is not an enum code"
     if kind == TYPE_STATUS:
         return None if isinstance(value, str) else f"{name}: {value!r} is not a status label"
     finite = not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value)
@@ -226,7 +229,7 @@ def temperatures_are_plausible(s: Snapshot) -> list[str]:
 
 def enum_values_are_documented(s: Snapshot) -> list[str]:
     """Every enumerated register reads a value its source documents a label for."""
-    return [f"{name}: raw {enum.value} has no documented label" for name, enum in s.labels.items() if not enum.labeled]
+    return [f"{name}: raw {enum.raw} has no documented label" for name, enum in s.labels.items() if not enum.labeled]
 
 
 def heat_curve_x_coordinates_are_fixed(s: Snapshot) -> list[str]:

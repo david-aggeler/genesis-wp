@@ -207,7 +207,6 @@ class ThermiaGenesis:  # pylint:disable=too-many-instance-attributes
         # Plant capabilities after the last update (requirement-13), and enum labels (requirement-16).
         self.capabilities: dict[str, Capability] = {}
         self.labels: dict[str, EnumValue] = {}
-        self._enum_raw: dict = {}  # raw values of registers decoded to a label during the last read
         self.last_words: dict = {}  # block -> address -> word from the last update
         self._raw: dict = {}  # raw first word of every register the last read decoded
         self._capability_overrides = _capabilities.validate_overrides(capability_overrides)
@@ -371,7 +370,6 @@ class ThermiaGenesis:  # pylint:disable=too-many-instance-attributes
             table = REGISTERS[name].get(KEY_ENUM, {}).get(self._kind)
             if table is None or value is None:
                 continue
-            value = self._enum_raw.get(name, value)  # registers already decoded to their label
             label = table.get(value)
             if label is None:
                 _LOGGER.warning("%s: raw value %s has no documented label", name, value)
@@ -487,7 +485,6 @@ class ThermiaGenesis:  # pylint:disable=too-many-instance-attributes
 
         unit = await self._ensure_unit()
         self.unread = set()
-        self._enum_raw = {}
         self._raw = {}
         raw_data = {}
         failure = None
@@ -590,9 +587,6 @@ class ThermiaGenesis:  # pylint:disable=too-many-instance-attributes
 
     def _decode(self, name, words, offset):
         """Decode through the same pure function used for offline recordings."""
-        info = REGISTERS[name]
-        if info[KEY_DATATYPE] == TYPE_STATUS and info.get(KEY_ENUM, {}).get(self._kind) is not None:
-            self._enum_raw[name] = words[offset]
         return decode_register(name, words, offset, self._kind)
 
     # DHF-REQ: genesis-wp/requirement-35
@@ -635,10 +629,10 @@ def decode_register(name, words, offset, model, registers=REGISTERS):
 
 
 def _decode_status_value(info, val, model):
-    table = info.get(KEY_ENUM, {}).get(model)
-    if table is None:
+    """A status register with an enum table keeps its raw code (requirement-56); legacy models get upstream text."""
+    if info.get(KEY_ENUM, {}).get(model) is None:
         return _LEGACY_STATUS_LABELS.get(val, "OFF")
-    return table.get(val, val)
+    return val
 
 
 def apply_valid_when(values, raw_words, model, registers=REGISTERS):
