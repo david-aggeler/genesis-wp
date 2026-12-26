@@ -35,7 +35,7 @@ def test_group_table_names_only_known_registers_and_groups():
 # DHF-REQ: genesis-wp/requirement-12  DHF-TEST: genesis-wp/ac-36
 def test_sg_ready_registers_share_the_power_consumption_control_group():
     for name in ("dinput_smart_grid_1", "dinput_smart_grid_2", "holding_power_consumption_control",
-                 "holding_input_power_limit", "input_comfort_mode"):
+                 "holding_input_power_limit", "input_smart_grid_state"):
         assert REGISTERS[name][MODEL_STIEBEL_WPE_I_071], name
         assert register_group(name) == "power_consumption_control", name
     for name in ("input_current_power_output", "input_current_consumed_power", "holding_maximum_phase_current"):
@@ -108,9 +108,12 @@ HEATING_SYSTEM = {
 # outside HEATING_SYSTEM, taken on main at 0.4.2 before the split.
 CATEGORIES_BEFORE = "817525672e0c2b02c36c7d8a42a0d68934f4a90597e0a6e109fce4dfd9157e0b"
 OTHER_GROUPS_BEFORE = "0c542329c512ec3461b83d590a5464a1d68abf9a52d96ebf0b91288be4ee2c02"
+# Registers renamed after the split (current name -> name at 0.4.2); the digests are taken under the old names.
+RENAMED_SINCE = {"input_smart_grid_state": "input_comfort_mode"}  # change_request-83
 
 
 def _digest(mapping: dict) -> str:
+    mapping = {RENAMED_SINCE.get(name, name): value for name, value in mapping.items()}
     return hashlib.sha256(json.dumps(mapping, sort_keys=True).encode()).hexdigest()
 
 

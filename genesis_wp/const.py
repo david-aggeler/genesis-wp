@@ -389,7 +389,7 @@ ATTR_INPUT_ELECTRIC_METER_L1_POWER = "input_electric_meter_l1_power"
 ATTR_INPUT_ELECTRIC_METER_L2_POWER = "input_electric_meter_l2_power"
 ATTR_INPUT_ELECTRIC_METER_L3_POWER = "input_electric_meter_l3_power"
 ATTR_INPUT_ELECTRIC_METER_METER_VALUE = "input_electric_meter_meter_value"
-ATTR_INPUT_COMFORT_MODE = "input_comfort_mode"
+ATTR_INPUT_SMART_GRID_STATE = "input_smart_grid_state"
 ATTR_INPUT_ELECTRIC_METER_KWH_TOTAL = "input_electric_meter_kwh_total"
 ATTR_INPUT_WCS_VALVE_POSITION = "input_wcs_valve_position"
 ATTR_INPUT_TWC_VALVE_POSITION = "input_twc_valve_position"
@@ -1111,9 +1111,10 @@ REGISTERS = {
         { KEY_ADDRESS: 80, KEY_REG_TYPE: REG_INPUT, KEY_SCALE: 1, KEY_DATATYPE: TYPE_INT, MODEL_MEGA: False, MODEL_INVERTER: True, MODEL_CALIBRA_RXT: True, MODEL_STIEBEL_WPE_I_071: True, KEY_SOURCE: { MODEL_STIEBEL_WPE_I_071: SOURCE_PLATFORM_DOC }, KEY_UNIT: { MODEL_STIEBEL_WPE_I_071: UNIT_WATT }, KEY_KIND: { MODEL_STIEBEL_WPE_I_071: KIND_POWER } },
     ATTR_INPUT_ELECTRIC_METER_METER_VALUE:
         { KEY_ADDRESS: 81, KEY_REG_TYPE: REG_INPUT, KEY_SCALE: 1, KEY_DATATYPE: TYPE_INT, MODEL_MEGA: False, MODEL_INVERTER: True, MODEL_CALIBRA_RXT: True, MODEL_STIEBEL_WPE_I_071: True, KEY_SOURCE: { MODEL_STIEBEL_WPE_I_071: SOURCE_PLATFORM_DOC }, KEY_UNIT: { MODEL_STIEBEL_WPE_I_071: UNIT_KILOWATT_HOUR }, KEY_KIND: { MODEL_STIEBEL_WPE_I_071: KIND_ENERGY } },
-    ATTR_INPUT_COMFORT_MODE:
+    ATTR_INPUT_SMART_GRID_STATE:
         { KEY_ADDRESS: 82, KEY_REG_TYPE: REG_INPUT, KEY_SCALE: 1, KEY_DATATYPE: TYPE_INT, MODEL_MEGA: True, MODEL_INVERTER: True, MODEL_CALIBRA_RXT: True, MODEL_STIEBEL_WPE_I_071: True, KEY_SOURCE: { MODEL_STIEBEL_WPE_I_071: SOURCE_PLATFORM_DOC }, KEY_UNIT: { MODEL_STIEBEL_WPE_I_071: None }, KEY_KIND: { MODEL_STIEBEL_WPE_I_071: KIND_STATE },
-          # Smart-grid state: Stiebel doc 372257-47978-0071 footnote *4 (1 EVU, 4 normal, 5 comfort, 6 maximum)
+          # Reported SG Ready state: Stiebel doc 372257-47978-0071 footnote *4 (1 EVU, 4 normal, 5 comfort, 6 maximum).
+          # 5 comfort is SG Ready state 3 (load-up). Holding 124 is the SG Ready mode setting; dinput 201/204 the SG inputs.
           KEY_ENUM: { MODEL_STIEBEL_WPE_I_071: { 1: 'utility_block', 4: 'normal', 5: 'comfort', 6: 'maximum' } } },
     # DHF-REQ: genesis-wp/requirement-27 (ac-106 source correction)
     ATTR_INPUT_ELECTRIC_METER_KWH_TOTAL:
