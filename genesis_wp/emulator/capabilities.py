@@ -47,7 +47,7 @@ METER_PHASE_VOLTAGE = 230.0  # [V], line to neutral; line-to-line 400 V does not
 # Signals a switched-on special-rule capability shows: register -> decoded value.
 SPECIAL_ON = {
     # SG Ready load-up active: DI22 closed, mode load-up, smart-grid state comfort (design_decision-3).
-    "smart_grid": {"dinput_smart_grid_2": 1, "holding_power_consumption_control": 1, "input_comfort_mode": 5},
+    "smart_grid": {"dinput_smart_grid_2": 1, "holding_power_consumption_control": 1, "input_smart_grid_state": 5},
     "internal_heater": {"coil_enable_internal_additional_heater": 1},
 }
 

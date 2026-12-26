@@ -11,14 +11,14 @@ import logging
 import pytest
 
 from genesis_wp import ThermiaGenesis
-from genesis_wp.const import KEY_ADDRESS, KEY_ENUM, KEY_REG_TYPE, MODEL_STIEBEL_WPE_I_071, REGISTERS
+from genesis_wp.const import KEY_ADDRESS, KEY_ENUM, KEY_REG_TYPE, KEY_SCALE, MODEL_STIEBEL_WPE_I_071, REG_INPUT, REGISTERS
 
 from .harness import PROFILE_615, emulator_client
 from .register_sources import STIEBEL_WPE_I_071_ENUMS, THERMIA_GENESIS_17_1_ENUMS
 
 pytestmark = pytest.mark.fixture
 
-SG_REGISTERS = ["dinput_smart_grid_1", "dinput_smart_grid_2", "holding_power_consumption_control", "input_comfort_mode"]
+SG_REGISTERS = ["dinput_smart_grid_1", "dinput_smart_grid_2", "holding_power_consumption_control", "input_smart_grid_state"]
 
 
 async def update(emu, registers=SG_REGISTERS) -> ThermiaGenesis:
@@ -45,7 +45,7 @@ async def test_sg_ready_mode_labels(start_emulator, raw, label):
 async def test_smart_grid_state_labels(start_emulator, raw, label):
     emu = await start_emulator(PROFILE_615, overrides={("input_registers", 82): raw})
     client = await update(emu)
-    assert client.labels["input_comfort_mode"].label == label
+    assert client.labels["input_smart_grid_state"].label == label
 
 
 # DHF-REQ: genesis-wp/requirement-16  DHF-TEST: genesis-wp/ac-55
@@ -53,9 +53,9 @@ async def test_undocumented_value_is_raw_and_flagged(start_emulator, caplog):
     emu = await start_emulator(PROFILE_615, overrides={("input_registers", 82): 3})
     with caplog.at_level(logging.WARNING, logger="genesis_wp"):
         client = await update(emu)
-    value = client.labels["input_comfort_mode"]
+    value = client.labels["input_smart_grid_state"]
     assert (value.raw, value.label, value.labeled) == (3, None, False)
-    assert client.data["input_comfort_mode"] == 3
+    assert client.data["input_smart_grid_state"] == 3
     assert "no documented label" in caplog.text
 
 
@@ -127,3 +127,29 @@ async def test_undocumented_immersion_heater_value_is_raw_and_flagged(start_emul
     assert client.data[name] == 1
     warnings = [r for r in caplog.records if r.levelno == logging.WARNING and r.name.startswith("genesis_wp")]
     assert [r.getMessage() for r in warnings] == [f"{name}: raw value 1 has no documented label"]
+
+
+# DHF-REQ: genesis-wp/requirement-16  DHF-TEST: genesis-wp/ac-226
+async def test_input_82_is_named_the_smart_grid_state(start_emulator):
+    from genesis_wp import const
+    from genesis_wp.emulator.capabilities import SPECIAL_ON
+    from genesis_wp.groups import REGISTER_CATEGORIES, REGISTER_GROUPS
+
+    meta = REGISTERS[const.ATTR_INPUT_SMART_GRID_STATE]
+    assert const.ATTR_INPUT_SMART_GRID_STATE == "input_smart_grid_state"
+    assert (meta[KEY_ADDRESS], meta[KEY_REG_TYPE], meta[KEY_SCALE]) == (82, REG_INPUT, 1)
+    assert meta[KEY_ENUM][MODEL_STIEBEL_WPE_I_071] == {1: "utility_block", 4: "normal", 5: "comfort", 6: "maximum"}
+    assert SPECIAL_ON["smart_grid"]["input_smart_grid_state"] == 5
+    old = "input_comfort_mode"
+    assert not hasattr(const, "ATTR_INPUT_COMFORT_MODE")
+    for table in (REGISTERS, REGISTER_GROUPS, REGISTER_CATEGORIES, SPECIAL_ON["smart_grid"]):
+        assert old not in table
+    emu = await start_emulator(PROFILE_615)
+    client = emulator_client(emu.host, port=emu.port, kind=emu.profile.model, delay=0)
+    try:
+        await client.async_update()
+    finally:
+        await client.close()
+    assert client.data["input_smart_grid_state"] == 4
+    assert client.labels["input_smart_grid_state"].label == "normal"
+    assert old not in client.data and old not in client.labels
