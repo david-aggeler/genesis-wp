@@ -10,6 +10,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from genesis_wp.const import MODEL_STIEBEL_WPE_I_071
+
 from genesis_wp.buffer_use import CIRCUIT_TARGET, PHASE_INPUTS, BufferUseEvaluator
 from genesis_wp.derived import HC2_BUFFER
 
@@ -24,7 +26,7 @@ START = datetime(2026, 1, 15, 0, 0, tzinfo=ZoneInfo("Europe/Zurich"))
 async def test_evaluator_completes_the_phases_of_a_cycling_emulator(start_emulator):
     emu = await cycling(start_emulator)
     rows = await readings(emu, 1440, names=list(PHASE_INPUTS))
-    evaluator = BufferUseEvaluator(400, 2.0)
+    evaluator = BufferUseEvaluator(400, 2.0, model=MODEL_STIEBEL_WPE_I_071)
     for minute, row in enumerate(rows):
         evaluator.add(START + timedelta(minutes=minute), row)
     events = transitions(rows)

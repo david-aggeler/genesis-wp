@@ -7,6 +7,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from genesis_wp.const import MODEL_STIEBEL_WPE_I_071
+
 from genesis_wp.cycles import RunTracker
 
 from .test_compressor import DEMAND, SIGNAL, cycling, readings, transitions
@@ -20,7 +22,7 @@ START = datetime(2026, 1, 15, 0, 0, tzinfo=ZoneInfo("Europe/Zurich"))
 async def test_tracker_counts_the_starts_of_a_cycling_emulator(start_emulator):
     emu = await cycling(start_emulator)
     rows = await readings(emu, 1440, names=[SIGNAL, DEMAND])
-    tracker = RunTracker()
+    tracker = RunTracker(MODEL_STIEBEL_WPE_I_071)
     for minute, row in enumerate(rows):
         tracker.add(START + timedelta(minutes=minute), row[SIGNAL], row[DEMAND], elapsed=minute * 60.0)
     events = transitions(rows)

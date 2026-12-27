@@ -7,6 +7,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from genesis_wp.const import MODEL_STIEBEL_WPE_I_071
+
 from genesis_wp.cycles import DailyRuns, RunTracker, mean_band, run_band
 
 pytestmark = pytest.mark.unit
@@ -19,7 +21,7 @@ class Driver:
     """Feed samples with a local clock and an elapsed clock that move independently."""
 
     def __init__(self, tracker: RunTracker | None = None, start=datetime(2026, 1, 15, 12, tzinfo=ZURICH)):
-        self.tracker = tracker or RunTracker()
+        self.tracker = tracker or RunTracker(MODEL_STIEBEL_WPE_I_071)
         self.now, self.elapsed = start, 0.0
 
     def sample(self, on, minutes=0, hot_water=False, clock_correction=0, demand=None):
@@ -177,7 +179,7 @@ def test_snapshot_restores_only_on_its_own_date(cycles, days, starts, mean):
     {"starts": 1, "hot_water_starts": 0, "runs": [["heating", 10**400]]},
 ])
 def test_inconsistent_snapshot_restores_empty(cycles, snapshot):
-    tracker = RunTracker()
+    tracker = RunTracker(MODEL_STIEBEL_WPE_I_071)
     tracker.restore(cycles.now, {"day": cycles.now.date().isoformat(), **snapshot})
     assert tracker.snapshot() is None
     assert DailyRuns.from_dict(cycles.now.date(), {"day": cycles.now.date().isoformat(), **snapshot}) is None
