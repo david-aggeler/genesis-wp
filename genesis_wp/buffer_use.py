@@ -1,7 +1,8 @@
 """Buffer use evaluator: discharge phases of the heating buffer (requirement-59).
 
 I/O-free. Per update the caller passes a timezone-aware local timestamp and a decoded library
-sample: ``client.data`` or a subset of it, with input 1 as its raw demand code (requirement-56).
+sample: ``client.data`` or a subset of it, input 1 as decoded for the evaluator's model and
+read through ``demand_key``.
 A phase runs from a compressor stop to the next start while the heating circuit 2 pump runs, no
 hot water is charged and passive cooling is off. snapshot() and restore() exchange plain data in
 the format genesis-wp-ha stores. Taken over from genesis-wp-ha (design_decision-4 there); the
@@ -14,15 +15,13 @@ from math import isclose, isfinite
 from statistics import median
 
 from . import const as c
-from .derived import HC2_BUFFER, HC2_PUMP
+from .derived import HC2_BUFFER, HC2_PUMP, demand_key
 
 COMPRESSOR = c.ATTR_DINPUT_COMPRESSOR_CONTROL_SIGNAL
 MODE = c.ATTR_INPUT_FIRST_PRIORITISED_DEMAND
 PASSIVE_COOLING = c.ATTR_DINPUT_INDICATION_WHEN_MIXING_VALVE_1_IS_PRODUCING_PASSIVE_COOLING
 CIRCUIT_TARGET = c.ATTR_INPUT_DESIRED_TEMPERATURE_DISTRIBUTION_CIRCUIT_MIX_VALVE_1
 BUFFER_TARGET = c.ATTR_INPUT_BUFFER_TANK_CHARGE_SET_POINT
-# Input 1 demand code of a hot-water charge (requirement-56).
-HOT_WATER_DEMAND = next(code for code, key in c.DEMAND_LABELS_G17.items() if key == "hot_water")
 PHASE_INPUTS = (COMPRESSOR, MODE, HC2_PUMP, PASSIVE_COOLING, CIRCUIT_TARGET, *HC2_BUFFER)
 CURVE_INPUTS = (BUFFER_TARGET, CIRCUIT_TARGET)
 
@@ -43,7 +42,9 @@ class Discharge:
 class BufferUseEvaluator:
     """Track complete compressor pauses and aggregate phases by local restart day."""
 
-    def __init__(self, volume: float | None, offset: float | None):
+    def __init__(self, volume: float | None, offset: float | None, *, model: str):
+        demand_key(model, None)  # unknown model: ValueError
+        self.model = model
         self.volume = volume
         self.offset = offset
         self.day: date | None = None
@@ -67,7 +68,7 @@ class BufferUseEvaluator:
             self._signal is None
             or data.get(HC2_PUMP) is not True
             or data.get(PASSIVE_COOLING) is not False
-            or data.get(MODE) in (None, HOT_WATER_DEMAND)
+            or demand_key(self.model, data.get(MODE)) in (None, "hot_water")
         ):
             self._stop = None
             return

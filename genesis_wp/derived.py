@@ -71,6 +71,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from .const import (
+    ATTR_INPUT_FIRST_PRIORITISED_DEMAND,
+    KEY_ENUM,
+    MODEL_NAMES,
+    REGISTERS,
     ATTR_COIL_ENABLE_PASSIVE_COOLING,
     ATTR_DINPUT_COMPRESSOR_CONTROL_SIGNAL,
     ATTR_DINPUT_CONDENSER_PUMP_ON_OFF_CONTROL,
@@ -413,6 +417,22 @@ HC2_PASSIVE_COOLING = (
     ATTR_DINPUT_INDICATION_WHEN_MIXING_VALVE_1_IS_PRODUCING_PASSIVE_COOLING,  # discrete input 245
 )
 HC2_BUFFER = (ATTR_INPUT_BUFFER_TANK_TEMPERATURE, ATTR_INPUT_SYSTEM_SUPPLY_LINE_TEMPERATURE)  # T31, T33
+
+
+# DHF-REQ: genesis-wp/requirement-57 genesis-wp/requirement-59
+def demand_key(model: str, value: object) -> str | None:
+    """Input 1 as decoded for ``model`` to its demand key, for example ``hot_water`` (issue-41).
+
+    Models with an enum table on input 1 decode a raw code (requirement-56) and get its label;
+    the others decode upstream text ("Hot water"), lowercased with underscores. A value of the
+    wrong form for the model is None. An unknown model raises ValueError.
+    """
+    if model not in MODEL_NAMES:
+        raise ValueError(f"unknown model {model!r}")
+    table = REGISTERS[ATTR_INPUT_FIRST_PRIORITISED_DEMAND].get(KEY_ENUM, {}).get(model)
+    if table is not None:
+        return table.get(value) if type(value) is int else None
+    return value.lower().replace(" ", "_") if isinstance(value, str) else None
 HC2_SUPPLY = ATTR_INPUT_MIX_VALVE_1_SUPPLY_LINE_TEMPERATURE  # T32
 HC2_CONDENSER_PUMP = ATTR_DINPUT_CONDENSER_PUMP_ON_OFF_CONTROL  # discrete input 210
 #: Smallest T33 − T_return [K] for which the mixer leg flows are reported (requirement-51).

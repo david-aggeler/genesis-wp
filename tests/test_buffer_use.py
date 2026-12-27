@@ -36,7 +36,7 @@ def feed(evaluator, *samples, start=NOON):
 
 # DHF-REQ: genesis-wp/requirement-59  DHF-TEST: genesis-wp/ac-248
 def test_phase_reports_margin_share_and_energy():
-    evaluator = feed(BufferUseEvaluator(400, 2.0), sample(True), sample(False), sample(False, 36, 36),
+    evaluator = feed(BufferUseEvaluator(400, 2.0, model=c.MODEL_STIEBEL_WPE_I_071), sample(True), sample(False), sample(False, 36, 36),
                      sample(True, 33, 35))
     assert evaluator.last == Discharge(-1.0, pytest.approx(100 / 6), pytest.approx(400 * 6 * 4.18 / 3600))
     assert evaluator.phases == [(-1.0, pytest.approx(100 / 6))]
@@ -48,7 +48,7 @@ def test_phase_reports_margin_share_and_energy():
     {COMPRESSOR: None}, {COOLING: ...},
 ])
 def test_ineligible_sample_during_pause_abandons_the_phase(change):
-    evaluator = feed(BufferUseEvaluator(400, 2.0), sample(True), sample(False),
+    evaluator = feed(BufferUseEvaluator(400, 2.0, model=c.MODEL_STIEBEL_WPE_I_071), sample(True), sample(False),
                      sample(False, **change), sample(False), sample(True, 33, 35))
     assert evaluator.last is None and evaluator.phases == []
 
@@ -58,22 +58,22 @@ def test_ineligible_sample_during_pause_abandons_the_phase(change):
     ((-0.5, 0.0), "raise"), ((1.0, 20.0), "raise"), ((2.5, 0.0), "lower"), ((1.0, 15.0), "keep"), ((2.0, 0.0), "keep"),
 ])
 def test_judgement_follows_the_daily_medians(phase, judgement):
-    evaluator = BufferUseEvaluator(None, 2.0)
+    evaluator = BufferUseEvaluator(None, 2.0, model=c.MODEL_STIEBEL_WPE_I_071)
     evaluator.phases.append(phase)
     assert evaluator.judgement == judgement
 
 
 # DHF-REQ: genesis-wp/requirement-59  DHF-TEST: genesis-wp/ac-250
 def test_no_judgement_without_offset_or_phase():
-    assert BufferUseEvaluator(None, 2.0).judgement is None
-    evaluator = BufferUseEvaluator(None, None)
+    assert BufferUseEvaluator(None, 2.0, model=c.MODEL_STIEBEL_WPE_I_071).judgement is None
+    evaluator = BufferUseEvaluator(None, None, model=c.MODEL_STIEBEL_WPE_I_071)
     evaluator.phases.append((1.0, 0.0))
     assert evaluator.judgement is None
 
 
 # DHF-REQ: genesis-wp/requirement-59  DHF-TEST: genesis-wp/ac-251
 def test_phases_count_on_the_local_day_of_their_restart():
-    evaluator = BufferUseEvaluator(None, 2.0)
+    evaluator = BufferUseEvaluator(None, 2.0, model=c.MODEL_STIEBEL_WPE_I_071)
     evaluator.roll_day(NOON)
     evaluator.phases.extend([(1.0, 0.0), (2.0, 0.0)])
     tomorrow = NOON + timedelta(days=1)
@@ -83,7 +83,7 @@ def test_phases_count_on_the_local_day_of_their_restart():
 
 
 def _with_one_phase():
-    evaluator = BufferUseEvaluator(None, 2.0)
+    evaluator = BufferUseEvaluator(None, 2.0, model=c.MODEL_STIEBEL_WPE_I_071)
     evaluator.roll_day(NOON)
     evaluator.phases.append((1.0, 0.0))
     return evaluator

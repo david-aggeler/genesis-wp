@@ -1,7 +1,8 @@
 """Compressor run tracker: daily starts, run lengths and bands (requirement-57).
 
 I/O-free. Per sample the caller passes a timezone-aware local timestamp, the compressor control
-signal (discrete input 199), the raw input 1 demand code from ``client.data`` and ``elapsed``,
+signal (discrete input 199), input 1 as ``client.data`` holds it for the tracker's model (code or
+text, read through ``demand_key``) and ``elapsed``,
 a monotonic clock reading in seconds (for example ``time.monotonic()``). Run lengths come from
 ``elapsed`` only, so a wall-clock correction does not change them; the local timestamp decides the
 day. snapshot() and restore() exchange plain data in the format genesis-wp-ha stores. Taken over
@@ -14,15 +15,13 @@ from math import isfinite
 from statistics import mean
 from sys import float_info
 
-from .const import DEMAND_LABELS_G17
+from .derived import demand_key
 
 RUN_BANDS = ((60, "good"), (30, "acceptable"), (10, "short"), (6, "very_short"), (0, "short_cycle"))
 MEAN_BANDS = ((120, "good"), (60, "acceptable"), (30, "warning"), (0, "bad"))
 SHORT_RUN_BANDS = frozenset({"short_cycle", "very_short"})
 HEATING = "heating"
 HOT_WATER = "hot_water"
-# Input 1 demand code of a hot-water charge (requirement-56).
-HOT_WATER_DEMAND = next(code for code, key in DEMAND_LABELS_G17.items() if key == HOT_WATER)
 # Far above any real day (one start per 30 s poll is 2880); bounds restored counts so the
 # published state stays within Home Assistant's 255-character limit (ac-237).
 MAX_DAILY_STARTS = 100_000
@@ -108,7 +107,9 @@ def _valid_run(run: object) -> bool:
 class RunTracker:
     """Observe signal edges and keep completed runs and daily counts."""
 
-    def __init__(self):
+    def __init__(self, model: str):
+        demand_key(model, None)  # unknown model: ValueError
+        self.model = model
         self.daily: DailyRuns | None = None
         self._days: dict[date, DailyRuns] = {}
         self._previous: bool | None = None
@@ -132,15 +133,15 @@ class RunTracker:
         self.daily = daily
         return changed
 
-    def add(self, now_local: datetime, signal: bool | None, demand: int | None = None, *, elapsed: float) -> bool:
+    def add(self, now_local: datetime, signal: bool | None, demand: object = None, *, elapsed: float) -> bool:
         """Record a sample on its local date and report whether the published values changed.
 
-        ``demand`` is the raw input 1 code; ``elapsed`` the caller's monotonic clock [s].
+        ``demand`` is input 1 as decoded for the model; ``elapsed`` the caller's monotonic clock [s].
         """
         day = now_local.date()
         changed = self._select(day)
         if signal is True and self._previous is False:
-            kind = HOT_WATER if demand == HOT_WATER_DEMAND else HEATING
+            kind = HOT_WATER if demand_key(self.model, demand) == HOT_WATER else HEATING
             self._open_run = (day, elapsed, kind)
             self.daily.count_start(kind)
             changed = True
