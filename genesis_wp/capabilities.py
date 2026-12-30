@@ -11,6 +11,10 @@ each capability is decided by an evidence rule over read-only values (function c
    Off means switched off, not missing (design_decision-2, revised 2026-10-27).
 4. Otherwise a running signal seen during the client's lifetime means present; else unknown.
 
+The building management system (BMS) follows holding 117, the outdoor temperature source: 1 present,
+0 absent, anything else or not read unknown (RULE_SELECTOR). It gates holding 118 only; holding 117
+stays ungated because detection reads it.
+
 The external heater is the exception (owner decision 2026-12-13, requirement-54): it follows its
 enable coil 5 alone, present when on and absent when off, None or not read (RULE_ENABLE_COIL).
 
@@ -42,6 +46,7 @@ RULE_ANY_SET = "any_set"  # present if any signal is non-zero, else unknown
 RULE_SEEN_NONZERO = "seen_nonzero"  # unknown until a signal is seen non-zero, then present for the client's lifetime
 RULE_ENABLE_COIL = "enable_coil"  # present only with the enable coil on; off, None or not read is absent
 RULE_ANY_OF = "any_of"  # combined: present if any member is present, absent if all are absent, else unknown
+RULE_SELECTOR = "selector"  # one selector register: raw 1 present, raw 0 absent, anything else or not read unknown
 
 
 @dataclass(frozen=True)
@@ -158,6 +163,11 @@ CAPABILITY_RULES = (
         signals=("dinput_smart_grid_2", "holding_power_consumption_control"),
     ),
     CapabilityRule("ksm", groups=("ksm",), rule=RULE_BUILT_IN),
+    # Holding 118 is valid only while holding 117 selects the BMS (requirement-29); 117 itself stays ungated.
+    CapabilityRule(
+        "building_management", rule=RULE_SELECTOR, signals=("holding_outdoor_temperature_source",),
+        include=("holding_outdoor_temperature_sensor",),
+    ),
 )
 CAPABILITY_NAMES = tuple(rule.name for rule in CAPABILITY_RULES)
 _RULES = {rule.name: rule for rule in CAPABILITY_RULES}
@@ -281,6 +291,16 @@ def _enable_coil(rule, kind, data, seen, gates, result):
     return (PRESENT if enabled else ABSENT), [_evidence(rule.enable, data)], enabled
 
 
+# DHF-REQ: genesis-wp/requirement-13
+def _selector(rule, kind, data, seen, gates, result):
+    names = [name for name in rule.signals if _enabled(name, kind)]
+    value = data.get(names[0]) if names else None
+    state = UNKNOWN
+    if type(value) is int:  # a bool or a label is no raw selector value
+        state = {1: PRESENT, 0: ABSENT}.get(value, UNKNOWN)
+    return state, [_evidence(name, data) for name in names], None
+
+
 def _module_rule(rule, kind, data, seen, gates, result):
     return _module(rule, kind, data, seen)
 
@@ -294,6 +314,7 @@ _EVALUATORS = {
     RULE_ENABLE_COIL: _enable_coil,
     RULE_ANY_OF: _any_of,
     RULE_SEEN_NONZERO: _seen_nonzero,
+    RULE_SELECTOR: _selector,
 }
 
 
