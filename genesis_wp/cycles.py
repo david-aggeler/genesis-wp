@@ -7,10 +7,14 @@ a monotonic clock reading in seconds (for example ``time.monotonic()``). Run len
 ``elapsed`` only, so a wall-clock correction does not change them; the local timestamp decides the
 day. snapshot() and restore() exchange plain data in the format genesis-wp-ha stores. Taken over
 from genesis-wp-ha (design_decision-4 there); bands per its design_decision-2.
+
+Running hours are on-time, not completed runs (issue-43): the elapsed interval from a sample with
+the signal on to the next sample with a known signal counts, split at local midnight when the local
+date advanced. An interval that starts or ends in an unavailable sample does not count.
 """
 
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta
 from math import isfinite
 from statistics import mean
 from sys import float_info
@@ -27,6 +31,8 @@ HOT_WATER = "hot_water"
 MAX_DAILY_STARTS = 100_000
 # Local dates kept, so a corrected clock jump across midnight finds its day again (ac-235).
 KEPT_DAYS = 2
+# Upper bound of one local date's on-time [s]: a 25 h day at the end of daylight saving time.
+MAX_DAY_SECONDS = 90_000
 
 
 def run_band(minutes: float) -> str:
@@ -45,6 +51,11 @@ class DailyRuns:
     starts: int = 0
     hot_water_starts: int = 0
     runs: list[tuple[str, float]] = field(default_factory=list)
+    #: Compressor on-time [s] on this date, the run in progress included (issue-43).
+    on_seconds: float = 0.0
+
+    def credit(self, seconds: float) -> None:
+        self.on_seconds = min(MAX_DAY_SECONDS, self.on_seconds + seconds)
 
     def count_start(self, kind: str) -> None:
         self.starts += 1
@@ -57,7 +68,7 @@ class DailyRuns:
             "starts_today": self.starts,
             "hot_water_starts_today": self.hot_water_starts,
             "short_heating_runs_today": sum(run_band(minutes) in SHORT_RUN_BANDS for minutes in heating),
-            "running_hours_today": sum(minutes for _, minutes in self.runs) / 60,
+            "running_hours_today": self.on_seconds / 3600,
             "heating_run_minimum": min(heating, default=None),
             "heating_run_mean": mean(heating) if heating else None,
             "heating_run_maximum": max(heating, default=None),
@@ -70,6 +81,7 @@ class DailyRuns:
             "starts": self.starts,
             "hot_water_starts": self.hot_water_starts,
             "runs": [list(run) for run in self.runs],
+            "on_seconds": self.on_seconds,
         }
 
     @classmethod
@@ -86,7 +98,20 @@ class DailyRuns:
         durations = [(kind, float(minutes)) for kind, minutes in runs]
         if not isfinite(sum(minutes for _, minutes in durations)):
             return None
-        return cls(day, starts, hot_water_starts, durations)
+        on_seconds = data.get("on_seconds", _MISSING)
+        if on_seconds is _MISSING:  # written before issue-43: the completed runs are the on-time known
+            on_seconds = min(MAX_DAY_SECONDS, 60 * sum(minutes for _, minutes in durations))
+        elif not _valid_on_seconds(on_seconds):
+            return None
+        return cls(day, starts, hot_water_starts, durations, float(on_seconds))
+
+
+_MISSING = object()
+
+
+def _valid_on_seconds(value: object) -> bool:
+    """A finite on-time [s] within one local date."""
+    return type(value) in (int, float) and 0 <= value <= MAX_DAY_SECONDS
 
 
 def _valid_counts(starts: object, hot_water_starts: object, runs: object) -> bool:
@@ -103,6 +128,11 @@ def _valid_run(run: object) -> bool:
     return type(run[1]) in (int, float) and 0 <= run[1] <= float_info.max
 
 
+def _midnight(day: date, like: datetime) -> datetime:
+    """Local midnight starting ``day`` in the time zone of ``like``."""
+    return datetime.combine(day, time(0), tzinfo=like.tzinfo)
+
+
 # DHF-REQ: genesis-wp/requirement-57
 class RunTracker:
     """Observe signal edges and keep completed runs and daily counts."""
@@ -113,6 +143,7 @@ class RunTracker:
         self.daily: DailyRuns | None = None
         self._days: dict[date, DailyRuns] = {}
         self._previous: bool | None = None
+        self._previous_at: tuple[datetime, float] | None = None  # local time and elapsed clock of the last sample
         self._open_run: tuple[date, float, str] | None = None
         self.values: dict[str, int | float | None] = {}
 
@@ -154,10 +185,37 @@ class RunTracker:
                 self.daily.runs.append((kind, minutes))
                 changed = True
             self._open_run = None
+        credited = self._credit_on_time(now_local, signal, elapsed)
         self._previous = signal
-        if changed:
+        self._previous_at = (now_local, elapsed)
+        if changed or credited:
             self.values = self.daily.values()
         return changed
+
+    # DHF-REQ: genesis-wp/requirement-57
+    def _credit_on_time(self, now_local: datetime, signal: bool | None, elapsed: float) -> bool:
+        """Credit the interval since an on sample to the date(s) it falls on; report whether it counted.
+
+        When the local date advanced, the part after local midnight (at most the interval) counts on
+        the new date and the rest, up to the previous date's own midnight, on the previous date if kept.
+        Otherwise the whole interval counts on the current date (ac-258, ac-261).
+        """
+        if self._previous is not True or signal is None or self._previous_at is None:
+            return False
+        previous_local, previous_elapsed = self._previous_at
+        seconds = elapsed - previous_elapsed
+        if not isfinite(seconds) or seconds <= 0:
+            return False
+        if now_local.date() <= previous_local.date():
+            self.daily.credit(seconds)
+            return True
+        after = min(seconds, max(0.0, now_local.timestamp() - _midnight(now_local.date(), now_local).timestamp()))
+        self.daily.credit(after)
+        earlier = self._days.get(previous_local.date())
+        if earlier is not None:
+            end = _midnight(previous_local.date() + timedelta(days=1), previous_local)
+            earlier.credit(min(seconds - after, max(0.0, end.timestamp() - previous_local.timestamp())))
+        return True
 
     def snapshot(self) -> dict | None:
         """The published day's observations as plain data, or None before the first sample."""
