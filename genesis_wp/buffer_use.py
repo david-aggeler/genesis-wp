@@ -16,6 +16,7 @@ from statistics import median
 
 from . import const as c
 from .derived import HC2_BUFFER, HC2_PUMP, demand_key
+from .provenance import INPUT_UNAVAILABLE, NO_COMPLETED_DISCHARGE, NOT_CONFIGURED, NOT_USED
 
 COMPRESSOR = c.ATTR_DINPUT_COMPRESSOR_CONTROL_SIGNAL
 MODE = c.ATTR_INPUT_FIRST_PRIORITISED_DEMAND
@@ -29,6 +30,37 @@ CURVE_INPUTS = (BUFFER_TARGET, CIRCUIT_TARGET)
 # temperature span is under 656 K, and the smallest positive mean drop is 0.005 K.
 MAX_RESTART_MARGIN = 656
 MAX_COLD_TAIL_SHARE = 13_120_000
+
+
+LAST_KEYS = ("last_restart_margin", "last_cold_tail_share", "last_discharge_energy")
+DAILY_KEYS = ("median_restart_margin_today", "median_cold_tail_share_today")
+JUDGEMENT_KEY = "buffer_judgement"
+
+
+@dataclass(frozen=True)
+class CurveGap:
+    """Input 68 buffer charge set point minus input 147 HC2 supply set point [K], or None with a reason code."""
+
+    value: float | None
+    reason_code: str | None = None
+
+
+# DHF-REQ: genesis-wp/requirement-59 genesis-wp/requirement-60
+def curve_gap(data: dict, unread=frozenset()) -> CurveGap:
+    """The live set point gap between the buffer charge and the HC2 supply set point (ac-270).
+
+    ``data`` is ``client.data`` and ``unread`` ``client.unread``. Rounded to 0.01 K, the registers'
+    resolution, so float noise of the two scaled values does not show. Input 68 read as None without
+    being unread is its "not used" sentinel (raw 0): not_used; anything else missing: input_unavailable.
+    """
+    buffer, circuit = (data.get(key) for key in CURVE_INPUTS)
+    if any(key in unread or key not in data for key in CURVE_INPUTS):
+        return CurveGap(None, INPUT_UNAVAILABLE)
+    if buffer is None:
+        return CurveGap(None, NOT_USED)
+    if circuit is None:
+        return CurveGap(None, INPUT_UNAVAILABLE)
+    return CurveGap(round(buffer - circuit, 2))
 
 
 @dataclass(frozen=True)
@@ -121,6 +153,20 @@ class BufferUseEvaluator:
         if margin < 0 or (share > 15 and not isclose(share, 15, rel_tol=0, abs_tol=1e-12)):
             return "raise"
         return "lower" if margin > self.offset else "keep"
+
+    @property
+    def reason_codes(self) -> dict[str, str]:
+        """Reason code of every buffer use key without a value (requirement-60, ac-268)."""
+        codes = {}
+        if self.last is None:
+            codes.update(dict.fromkeys(LAST_KEYS, NO_COMPLETED_DISCHARGE))
+        elif self.last.energy is None:
+            codes[LAST_KEYS[2]] = NOT_CONFIGURED if self.volume is None else INPUT_UNAVAILABLE
+        if not self.phases:
+            codes.update(dict.fromkeys((*DAILY_KEYS, JUDGEMENT_KEY), NO_COMPLETED_DISCHARGE))
+        elif self.offset is None:
+            codes[JUDGEMENT_KEY] = NOT_CONFIGURED
+        return codes
 
     def snapshot(self) -> dict:
         return {

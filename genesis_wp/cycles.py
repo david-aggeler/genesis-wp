@@ -20,6 +20,7 @@ from statistics import mean
 from sys import float_info
 
 from .derived import demand_key
+from .provenance import NO_COMPLETED_RUN
 
 RUN_BANDS = ((60, "good"), (30, "acceptable"), (10, "short"), (6, "very_short"), (0, "short_cycle"))
 MEAN_BANDS = ((120, "good"), (60, "acceptable"), (30, "warning"), (0, "bad"))
@@ -216,6 +217,11 @@ class RunTracker:
             end = _midnight(previous_local.date() + timedelta(days=1), previous_local)
             earlier.credit(min(seconds - after, max(0.0, end.timestamp() - previous_local.timestamp())))
         return True
+
+    @property
+    def reason_codes(self) -> dict[str, str]:
+        """Reason code of every None key in :attr:`values` (requirement-60): no run completed today."""
+        return {key: NO_COMPLETED_RUN for key, value in self.values.items() if value is None}
 
     def snapshot(self) -> dict | None:
         """The published day's observations as plain data, or None before the first sample."""
