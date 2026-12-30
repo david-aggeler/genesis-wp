@@ -99,13 +99,13 @@ def test_run_crossing_midnight_counts_on_its_end_day(cycles):
     cycles.run(70)
     cycles.sample(True, 625)  # 23:40 local
     cycles.sample(True, 20)  # 00:00 next day
-    assert cycles.values["running_hours_today"] == 0
+    assert cycles.values["running_hours_today"] == 0  # on-time before midnight stays on the previous date (ac-258)
     cycles.sample(False, 20)  # 00:20
     values = cycles.values
     assert values["starts_today"] == 1
     assert values["short_heating_runs_today"] == 0
     assert values["heating_run_maximum"] == pytest.approx(40)
-    assert values["running_hours_today"] == pytest.approx(40 / 60)
+    assert values["running_hours_today"] == pytest.approx(20 / 60)
 
 
 # DHF-REQ: genesis-wp/requirement-57  DHF-TEST: genesis-wp/ac-232
@@ -163,7 +163,7 @@ def test_snapshot_restores_only_on_its_own_date(cycles, days, starts, mean):
         cycles.run(minutes)
     cycles.sample(True)  # an open start without a completed run
     snapshot = cycles.tracker.snapshot()
-    assert set(snapshot) == {"day", "starts", "hot_water_starts", "runs"}
+    assert set(snapshot) == {"day", "starts", "hot_water_starts", "runs", "on_seconds"}
     restored = Driver(start=cycles.now + timedelta(days=days))
     restored.tracker.restore(restored.now, snapshot)
     restored.sample(False)
@@ -185,3 +185,111 @@ def test_inconsistent_snapshot_restores_empty(cycles, snapshot):
     assert DailyRuns.from_dict(cycles.now.date(), {"day": cycles.now.date().isoformat(), **snapshot}) is None
     tracker.add(cycles.now, False, HEAT, elapsed=0)
     assert tracker.values["starts_today"] == 0
+
+
+def on_seconds(drive: Driver, days: int = 0) -> float:
+    """On-time [s] the tracker holds for the driver's current local date shifted by ``days``."""
+    daily = drive.tracker._days.get(drive.now.date() + timedelta(days=days))
+    return daily.on_seconds if daily is not None else 0.0
+
+
+# DHF-REQ: genesis-wp/requirement-57  DHF-TEST: genesis-wp/ac-256
+def test_run_in_progress_counts_toward_running_hours(cycles):
+    cycles.sample(True)
+    cycles.sample(True, 30)
+    assert cycles.values["running_hours_today"] == pytest.approx(0.5)
+    assert cycles.values["last_run_length"] is None
+
+
+# DHF-REQ: genesis-wp/requirement-57  DHF-TEST: genesis-wp/ac-257
+def test_compressor_already_on_at_the_first_sample_counts():
+    drive = Driver()
+    drive.sample(True)
+    drive.sample(True, 10)
+    assert drive.values["running_hours_today"] == pytest.approx(600 / 3600)
+    assert drive.values["starts_today"] == 0
+
+
+# DHF-REQ: genesis-wp/requirement-57  DHF-TEST: genesis-wp/ac-258
+def test_on_time_across_midnight_is_split():
+    drive = Driver(start=datetime(2026, 1, 15, 23, 50, tzinfo=ZURICH))
+    drive.sample(True)
+    drive.sample(True, 20)  # 00:10 next date
+    assert drive.values["running_hours_today"] == pytest.approx(600 / 3600)
+    assert on_seconds(drive, -1) == pytest.approx(600)
+
+
+# DHF-REQ: genesis-wp/requirement-57  DHF-TEST: genesis-wp/ac-259
+def test_interval_touching_an_unavailable_sample_adds_no_on_time():
+    drive = Driver()
+    drive.sample(True)
+    drive.sample(None, 10)
+    drive.sample(True, 10)
+    drive.sample(True, 10)
+    assert drive.values["running_hours_today"] == pytest.approx(600 / 3600)
+
+
+# DHF-REQ: genesis-wp/requirement-57  DHF-TEST: genesis-wp/ac-260
+def test_on_time_survives_snapshot_and_restore(cycles):
+    cycles.sample(True)
+    cycles.sample(True, 30)
+    snapshot = cycles.tracker.snapshot()
+    assert snapshot["on_seconds"] == pytest.approx(1800)
+    restored = RunTracker(MODEL_STIEBEL_WPE_I_071)
+    restored.restore(cycles.now, snapshot)
+    assert restored.values["running_hours_today"] == pytest.approx(0.5)
+
+
+# DHF-REQ: genesis-wp/requirement-57  DHF-TEST: genesis-wp/ac-260
+def test_snapshot_without_on_seconds_restores_its_completed_runs(cycles):
+    day = cycles.now.date().isoformat()
+    tracker = RunTracker(MODEL_STIEBEL_WPE_I_071)
+    tracker.restore(cycles.now, {"day": day, "starts": 2, "hot_water_starts": 0, "runs": [["heating", 20], ["heating", 10]]})
+    assert tracker.values["running_hours_today"] == pytest.approx(0.5)
+    assert tracker.snapshot()["on_seconds"] == pytest.approx(1800)
+
+
+# DHF-REQ: genesis-wp/requirement-57  DHF-TEST: genesis-wp/ac-260
+@pytest.mark.parametrize("value", [-1, 90_001, float("inf"), float("nan"), "60", True, None])
+def test_invalid_on_seconds_restores_empty(cycles, value):
+    day = cycles.now.date().isoformat()
+    tracker = RunTracker(MODEL_STIEBEL_WPE_I_071)
+    tracker.restore(cycles.now, {"day": day, "starts": 0, "hot_water_starts": 0, "runs": [], "on_seconds": value})
+    assert tracker.snapshot() is None
+
+
+# DHF-REQ: genesis-wp/requirement-57  DHF-TEST: genesis-wp/ac-261
+def test_on_time_follows_the_elapsed_clock(cycles):
+    cycles.sample(True)
+    cycles.sample(True, 20, clock_correction=30)
+    assert cycles.values["running_hours_today"] == pytest.approx(20 / 60)
+
+
+# DHF-REQ: genesis-wp/requirement-57  DHF-TEST: genesis-wp/ac-261
+@pytest.mark.parametrize(("start", "step"), [
+    (datetime(2026, 1, 15, 23, 40, tzinfo=ZURICH), 20),  # forward across midnight and back
+    (datetime(2026, 1, 16, 0, 5, tzinfo=ZURICH), -20),  # backward across midnight and back
+])
+def test_on_time_survives_a_temporary_jump_across_midnight(start, step):
+    drive = Driver(start=start)
+    original = start.date()
+    drive.sample(True)
+    drive.sample(True, 10)
+    assert drive.tracker._days[original].on_seconds == pytest.approx(600)
+    drive.sample(True, 1, clock_correction=step)  # other date
+    assert drive.now.date() != original
+    drive.sample(True, 1, clock_correction=-step)  # original date again
+    assert drive.now.date() == original
+    days = drive.tracker._days
+    assert days[original].on_seconds >= 600
+    assert sum(daily.on_seconds for daily in days.values()) == pytest.approx(720)
+    assert drive.values["running_hours_today"] == pytest.approx(days[original].on_seconds / 3600)
+
+
+# DHF-REQ: genesis-wp/requirement-57  DHF-TEST: genesis-wp/ac-262
+def test_add_reports_a_change_on_start_and_stop_only(cycles):
+    tracker = cycles.tracker
+    assert tracker.add(cycles.now, True, HEAT, elapsed=0) is True
+    assert tracker.add(cycles.now + timedelta(minutes=5), True, HEAT, elapsed=300) is False
+    assert tracker.values["running_hours_today"] == pytest.approx(300 / 3600)
+    assert tracker.add(cycles.now + timedelta(minutes=6), False, HEAT, elapsed=360) is True
