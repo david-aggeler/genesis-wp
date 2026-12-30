@@ -324,3 +324,40 @@ def test_seeded_smart_grid_reads_as_seen_non_zero():
 def test_seen_seed_rejects_names_that_cannot_be_seen(names, message):
     with pytest.raises(ValueError, match=message):
         ThermiaGenesis("127.0.0.1", kind=MODEL_STIEBEL_WPE_I_071, capabilities_seen=names)
+
+
+BMS_SOURCE = "holding_outdoor_temperature_source"
+BMS_SENSOR = "holding_outdoor_temperature_sensor"
+
+
+# DHF-REQ: genesis-wp/requirement-13  DHF-TEST: genesis-wp/ac-263
+@pytest.mark.parametrize(("data", "state"), [
+    ({BMS_SOURCE: 1}, PRESENT),
+    ({BMS_SOURCE: 0}, ABSENT),
+    ({}, UNKNOWN),
+    ({BMS_SOURCE: None}, UNKNOWN),
+    ({BMS_SOURCE: 2}, UNKNOWN),
+    ({BMS_SOURCE: True}, UNKNOWN),
+])
+def test_building_management_follows_holding_117(data, state):
+    capability = evaluate(MODEL_STIEBEL_WPE_I_071, data)["building_management"]
+    assert capability.state == state
+    assert capability.enabled is None
+    assert any(item.startswith(f"holding 117 {BMS_SOURCE}") for item in capability.evidence)
+
+
+# DHF-REQ: genesis-wp/requirement-13  DHF-TEST: genesis-wp/ac-264
+def test_building_management_gates_holding_118_only():
+    rule = next(rule for rule in CAPABILITY_RULES if rule.name == "building_management")
+    for model in (MODEL_STIEBEL_WPE_I_071, MODEL_CALIBRA_RXT):
+        assert gated_registers(rule, model) == (BMS_SENSOR,)
+    for model in (MODEL_MEGA, MODEL_INVERTER):
+        assert "building_management" not in evaluate(model, {})
+
+
+# DHF-REQ: genesis-wp/requirement-13  DHF-TEST: genesis-wp/ac-263
+async def test_building_management_is_absent_on_the_captured_plant(start_emulator):
+    emu = await start_emulator(PROFILE_615)
+    capability = (await updated_client(emu)).capabilities["building_management"]
+    assert capability.state == ABSENT
+    assert f"holding 117 {BMS_SOURCE} = 0" in capability.evidence
