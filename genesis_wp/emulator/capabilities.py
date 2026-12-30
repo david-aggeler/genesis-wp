@@ -42,6 +42,7 @@ SYNTHETIC_TEMPERATURES = {
     "input_room_temperature_sensor": 21.0,
     "input_hgw_supply_line_temperature": 55.0,
 }
+BMS_OUTDOOR_TEMPERATURE = 5.0  # [°C], a plausible outdoor value a BMS writes to holding 118 when switched on
 METER_PHASE_VOLTAGE = 230.0  # [V], line to neutral; line-to-line 400 V does not fit the int16 register at scale 100
 
 # Signals a switched-on special-rule capability shows: register -> decoded value.
@@ -152,6 +153,8 @@ def _special(rule: lib.CapabilityRule, kind: str, on: bool) -> dict[str, int]:
         return {}
     if rule.rule == lib.RULE_ANY_POSITIVE:
         return _meter(rule, kind, on)
+    if rule.rule == lib.RULE_SELECTOR:
+        return _selector(rule, kind, on)
     if rule.rule == lib.RULE_ENABLE_COIL:
         return {rule.enable: int(on)} if _enabled(rule.enable, kind) else {}
     if not on:
@@ -160,6 +163,14 @@ def _special(rule: lib.CapabilityRule, kind: str, on: bool) -> dict[str, int]:
             f"capability {rule.name!r} cannot be switched off: with its signals at 0 detection reports unknown, not absent"
         )
     return {s: _raw(s, v) for s, v in SPECIAL_ON[rule.name].items() if _enabled(s, kind)}
+
+
+def _selector(rule: lib.CapabilityRule, kind: str, on: bool) -> dict[str, int]:
+    """Selector raw 1 and a plausible value in each gated register when on; selector raw 0 when off."""
+    changes = {s: int(on) for s in rule.signals if _enabled(s, kind)}
+    if on:
+        changes.update({g: _raw(g, BMS_OUTDOOR_TEMPERATURE) for g in lib.gated_registers(rule, kind)})
+    return changes
 
 
 def _meter(rule: lib.CapabilityRule, kind: str, on: bool) -> dict[str, int]:

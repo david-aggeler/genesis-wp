@@ -146,3 +146,31 @@ async def test_external_heater_follows_coil_5_on_the_captured_plant(start_emulat
     capabilities = (await detected(emu)).capabilities
     assert capabilities["external_heater"].state == state
     assert capabilities["additional_heater"].state == PRESENT  # the built-in heater
+
+
+# DHF-REQ: genesis-wp/requirement-14  DHF-TEST: genesis-wp/ac-271
+@pytest.mark.parametrize("profile", ["stiebel-wpe-i-07.1-plus-6.0.6", PROFILE_615])
+def test_every_capability_selection_returns_overrides_or_a_capability_error(profile):
+    from genesis_wp.capabilities import CAPABILITY_NAMES
+    from genesis_wp.emulator.capabilities import selection_overrides
+
+    loaded = get_profile(profile)
+    for name in CAPABILITY_NAMES:
+        for on in (True, False):
+            try:
+                overrides, notes = selection_overrides(loaded, {name: on})
+            except CapabilityError:
+                continue
+            assert isinstance(overrides, dict) and notes, (name, on)
+
+
+# DHF-REQ: genesis-wp/requirement-14  DHF-TEST: genesis-wp/ac-272
+@pytest.mark.parametrize(("on", "state"), [(True, PRESENT), (False, ABSENT)])
+async def test_building_management_selection_is_detected(start_emulator, on, state):
+    emu = await start_emulator(PROFILE_615, capabilities={"building_management": on})
+    client = await detected(emu)
+    assert client.capabilities["building_management"].state == state
+    sensor = client.data["holding_outdoor_temperature_sensor"]
+    assert (sensor is not None) is on
+    if on:
+        assert -40.0 <= sensor <= 40.0
