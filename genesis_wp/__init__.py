@@ -25,6 +25,7 @@ from .const import *
 from . import capabilities as _capabilities
 from .capabilities import ABSENT, PRESENT, UNKNOWN, Capability
 from .groups import register_category, register_concerns, register_group, register_role
+from . import provenance as _provenance
 from .redaction import RedactionHandle, redact_transport_host
 from ._version import version as _installed_version
 
@@ -389,6 +390,52 @@ class ThermiaGenesis:  # pylint:disable=too-many-instance-attributes
         if not _capabilities.gated_registers(_capabilities._RULES[name], self._kind):
             return ABSENT
         return UNKNOWN
+
+    # DHF-REQ: genesis-wp/requirement-60
+    def value_reason(self, name: str) -> str | None:
+        """Why register ``name`` has no value after the last update, as a code of :data:`provenance.REASONS`.
+
+        None while ``data`` holds a value. Checked in order: a read setting disables it (coil 41 off for
+        holding 116, an unmet valid_when selector), a gating capability is absent, it is not in the update
+        (or its selector was not read), it reads its sentinel. Raises ValueError for an unknown register
+        or one the model does not enable.
+        """
+        meta = REGISTERS.get(name)
+        if meta is None or not meta[self._kind]:
+            raise ValueError(f"register {name!r} is unknown or not enabled for {self._kind}")
+        if self.data.get(name) is not None:
+            return None
+        for check in (self._disabled_by_setting, self._not_installed, self._not_read):
+            reason = check(name)
+            if reason is not None:
+                return reason
+        return _provenance.NOT_USED if _provenance.value_origin(self._kind, name) == _provenance.CONTROLLER_CALCULATED \
+            else _provenance.NOT_FITTED
+
+    def _disabled_by_setting(self, name: str) -> str | None:
+        if name == ATTR_HOLDING_FIXED_SYSTEM_SUPPLY_SET_POINT and self.data.get(ATTR_COIL_ENABLE_FIXED_SYSTEM_SUPPLY_SET_POINT) is False:
+            return _provenance.DISABLED_BY_SETTING
+        condition = REGISTERS[name].get(KEY_VALID_WHEN, {}).get(self._kind)
+        if condition is not None and name in self.data:
+            selector, required = condition
+            if selector in self._raw and self._raw[selector] != required:
+                return _provenance.DISABLED_BY_SETTING
+        return None
+
+    def _not_installed(self, name: str) -> str | None:
+        absent = any(name in capability.gates and capability.state == ABSENT for capability in self.capabilities.values())
+        return _provenance.NOT_INSTALLED if absent else None
+
+    def _not_read(self, name: str) -> str | None:
+        if name not in self.data or name in self.unread:
+            return _provenance.NOT_READ
+        condition = REGISTERS[name].get(KEY_VALID_WHEN, {}).get(self._kind)
+        if condition is not None and condition[0] not in self._raw:
+            return _provenance.NOT_READ
+        not_fitted = REGISTERS[name].get(KEY_NOT_FITTED, {}).get(self._kind)
+        if not_fitted is None or self._raw.get(name) != not_fitted:
+            return _provenance.NOT_READ  # no other path yields None; reported as unread rather than guessed
+        return None
 
     def override_capability(self, name: str, state: str | None) -> None:
         """Override a detected capability (state None removes the override); re-evaluates the last update."""

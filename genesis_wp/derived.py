@@ -68,7 +68,7 @@ import logging
 import math
 from collections import deque
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .const import (
     ATTR_INPUT_FIRST_PRIORITISED_DEMAND,
@@ -99,6 +99,10 @@ from .const import (
     ATTR_HOLDING_SET_POINT_CURVE_Y_COORDINATE_7_MIX_VALVE_1,
     ATTR_INPUT_MIX_VALVE_1_SUPPLY_LINE_TEMPERATURE,
     ATTR_INPUT_SYSTEM_SUPPLY_LINE_TEMPERATURE,
+)
+
+from .provenance import (
+    CALIBRATION_MISMATCH, CONDITIONS_NOT_MET, INPUT_UNAVAILABLE, NOT_CALIBRATED, WARMING_UP,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -190,11 +194,16 @@ BRINE = Loop(
 
 @dataclass(frozen=True)
 class FlowEstimate:
-    """A loop's flow [L/min] or None, how it was obtained, and the calibration [L/min per %]."""
+    """A loop's flow [L/min] or None, how it was obtained, and the calibration [L/min per %].
+
+    ``reason_code`` says why ``value`` is None (requirement-60): warming_up before the first
+    calibration, input_unavailable without a trusted pump speed; None while there is a value.
+    """
 
     value: float | None
     source: str
     calibration: float | None
+    reason_code: str | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -252,7 +261,7 @@ class FlowEstimator:
         self._calibration: float | None = self._seed(calibration)
         self._calibrated_at: float | None = None
         self._skip_run = False
-        self._estimate = FlowEstimate(None, UNKNOWN, None)
+        self._estimate = FlowEstimate(None, UNKNOWN, None, WARMING_UP)
 
     def _seed(self, calibration) -> float | None:
         """A calibration seed [L/min per %], validated like a learned factor (requirement-31)."""
@@ -402,10 +411,11 @@ class FlowEstimator:
     def _fallback(self, pump: float | None) -> FlowEstimate:
         if self._calibration is None or pump is None:
             _LOGGER.debug("%s flow: unknown (calibration %s, pump %s)", self.loop.name, self._calibration, pump)
-            return FlowEstimate(None, UNKNOWN, self._calibration)
+            reason = WARMING_UP if self._calibration is None else INPUT_UNAVAILABLE
+            return FlowEstimate(None, UNKNOWN, self._calibration, reason)
         flow = self._plausible(_finite(self._calibration * pump), PUMP_SPEED)
         if flow is None:
-            return FlowEstimate(None, UNKNOWN, self._calibration)
+            return FlowEstimate(None, UNKNOWN, self._calibration, INPUT_UNAVAILABLE)
         return FlowEstimate(flow, PUMP_SPEED, self._calibration)
 
 
@@ -446,6 +456,9 @@ class ReturnEstimate:
     The mixer leg flows [L/min] (requirement-51) are None per leg when unknown. ``either_way_flow``
     is signed: positive from the heat pump into the buffer top, negative from the buffer top to
     the mixer. T33 stands for the TR9 port B inlet temperature.
+
+    ``reason_codes`` maps the derived key (:data:`RETURN_KEYS`) of every None field to its reason
+    code (requirement-60); it is not part of equality.
     """
 
     value: float | None
@@ -455,9 +468,31 @@ class ReturnEstimate:
     buffer_return_flow: float | None = None
     heat_pump_return_flow: float | None = None
     either_way_flow: float | None = None
+    reason_codes: Mapping[str, str] = field(default_factory=dict, compare=False)
 
 
 NO_RETURN = ReturnEstimate(None, None)
+#: ReturnEstimate field -> derived value key (genesis_wp.provenance.DERIVED_ORIGINS).
+RETURN_KEYS = {
+    "value": "hc2_return_temperature", "heat": "hc2_heat", "hot_port_flow": "hc2_hot_port_flow",
+    "bypass_flow": "hc2_bypass_flow", "buffer_return_flow": "hc2_buffer_return_flow",
+    "heat_pump_return_flow": "hc2_heat_pump_return_flow", "either_way_flow": "hc2_either_way_flow",
+}
+
+
+def _return_reasons(estimate: ReturnEstimate, reason: str | None) -> ReturnEstimate:
+    """``estimate`` with a reason code for each None field: ``reason`` for a missing value, else per leg."""
+    codes = {}
+    for name, key in RETURN_KEYS.items():
+        if getattr(estimate, name) is not None:
+            continue
+        if estimate.value is None:
+            codes[key] = reason or CONDITIONS_NOT_MET
+        elif name in ("heat_pump_return_flow", "either_way_flow") and estimate.heat_pump_return_flow is None:
+            codes[key] = INPUT_UNAVAILABLE  # condenser flow unknown
+        else:
+            codes[key] = CONDITIONS_NOT_MET  # mixer ΔT below the floor or hot-port flow out of range
+    return ReturnEstimate(**{name: getattr(estimate, name) for name in RETURN_KEYS}, reason_codes=codes)
 
 
 @dataclass(frozen=True)
@@ -475,15 +510,16 @@ def _flag(data: Mapping, key: str) -> bool | None:
     return value if isinstance(value, bool) else None
 
 
-def _gate(data: Mapping) -> str | None:
-    """Why ``data`` cannot enter the window because of a signal, or None."""
+def _gate(data: Mapping) -> tuple[str, str] | None:
+    """Reason code and text why ``data`` cannot enter the window because of a signal, or None."""
     pump = _flag(data, HC2_PUMP)
     if pump is not True:
-        return f"circuit 2 pump signal {'off' if pump is False else 'unknown'}"
+        code = CONDITIONS_NOT_MET if pump is False else INPUT_UNAVAILABLE
+        return code, f"circuit 2 pump signal {'off' if pump is False else 'unknown'}"
     for key in HC2_PASSIVE_COOLING:
         flag = _flag(data, key)
         if flag is not False:
-            return f"{key} {'on' if flag else 'unknown'}"
+            return (CONDITIONS_NOT_MET if flag else INPUT_UNAVAILABLE), f"{key} {'on' if flag else 'unknown'}"
     return None
 
 
@@ -544,11 +580,14 @@ class HeatingCircuit2ReturnEstimator:
             self._restart(f"clock stepped back from {self._last_timestamp} to {timestamp} s")
         self._last_timestamp = timestamp
         sample = self._sample(timestamp, data, condenser_flow)
-        if isinstance(sample, str):
-            self._restart(sample)
+        reason = None
+        if isinstance(sample, tuple):
+            reason, text = sample
+            self._restart(text)
         else:
             self._append(sample)
-        self._estimate = self._calculated()
+        estimate, why = self._calculated()
+        self._estimate = _return_reasons(estimate, reason or why)
         return self._estimate
 
     def _restart(self, reason: str) -> None:
@@ -556,10 +595,10 @@ class HeatingCircuit2ReturnEstimator:
             _LOGGER.debug("hc2 return: window restarted, %s", reason)
         self._window.clear()
 
-    def _sample(self, timestamp: float, data, condenser_flow) -> _CircuitSample | str:
-        """The sample, or why it cannot enter the window."""
+    def _sample(self, timestamp: float, data, condenser_flow) -> _CircuitSample | tuple[str, str]:
+        """The sample, or the reason code and text why it cannot enter the window."""
         if not isinstance(data, Mapping):
-            return f"update is a {type(data).__name__}, not a mapping"
+            return INPUT_UNAVAILABLE, f"update is a {type(data).__name__}, not a mapping"
         reason = _gate(data)
         if reason is not None:
             return reason
@@ -567,10 +606,10 @@ class HeatingCircuit2ReturnEstimator:
         buffer = [_finite(data.get(key)) for key in HC2_BUFFER]
         supply = _finite(data.get(HC2_SUPPLY))
         if heat is None or None in buffer or supply is None:
-            return f"value missing (condenser heat {heat}, T31/T33 {buffer}, T32 {supply})"
+            return INPUT_UNAVAILABLE, f"value missing (condenser heat {heat}, T31/T33 {buffer}, T32 {supply})"
         mean = _mean(buffer)
         if mean is None:
-            return f"buffer mean of {buffer} not finite"
+            return INPUT_UNAVAILABLE, f"buffer mean of {buffer} not finite"
         return _CircuitSample(timestamp, heat, mean, supply, buffer[1], _leg_condenser_flow(data, condenser_flow))
 
     def _condenser_heat(self, data: Mapping, condenser_flow) -> float | None:
@@ -606,17 +645,18 @@ class HeatingCircuit2ReturnEstimator:
             return None
         return _finite((end - start) / elapsed)
 
-    def _calculated(self) -> ReturnEstimate:
+    def _calculated(self) -> tuple[ReturnEstimate, str | None]:
+        """The estimate, and the reason code when it has no value."""
         window = self._window
         if len(window) < 2 or window[-1].timestamp - window[0].timestamp < self.window_s:
-            return NO_RETURN
+            return NO_RETURN, WARMING_UP
         energy, supply_time, inlet_time, condenser_time, duration = _window_sums(window)
         slope = self._buffer_slope()
         capacity = self.fluid.volumetric_heat_capacity
         condenser = _finite(energy / duration)
         if slope is None or condenser is None:
             _LOGGER.debug("hc2 return: condenser heat %s kW or buffer slope %s K/s not finite", condenser, slope)
-            return NO_RETURN
+            return NO_RETURN, INPUT_UNAVAILABLE
         heat = _finite(condenser - self.buffer_volume * capacity * slope)
         supply = _finite(supply_time / duration)
         value = None if heat is None or supply is None else _finite(
@@ -624,12 +664,12 @@ class HeatingCircuit2ReturnEstimator:
         if value is None or heat < 0:
             _LOGGER.debug("hc2 return: no value (condenser %.3f kW, buffer slope %s K/s, circuit heat %s kW)",
                           condenser, slope, heat)
-            return NO_RETURN
+            return NO_RETURN, CONDITIONS_NOT_MET
         _LOGGER.debug("hc2 return: %.2f °C, circuit heat %.3f kW (condenser %.3f kW, buffer slope %.2e K/s)",
                       value, heat, condenser, slope)
         condenser_flow = None if condenser_time is None else _finite(condenser_time / duration)
         return ReturnEstimate(value, heat, **self._mixer_legs(heat, value, _finite(inlet_time / duration),
-                                                               condenser_flow))
+                                                               condenser_flow)), None
 
     def _mixer_legs(self, heat: float, t_return: float, hot_inlet: float | None,
                     condenser_flow: float | None) -> dict:
@@ -720,12 +760,15 @@ class Hc2RoomSetPoint:
     high: float | None
     resolution: float = HC2_ROOM_SET_POINT_RESOLUTION
     reason: str | None = None
+    #: Stable reason code while value is None (requirement-60): not_calibrated, input_unavailable or
+    #: calibration_mismatch. ``reason`` stays the free text for logs.
+    reason_code: str | None = field(default=None, compare=False)
     unit = "°C"
 
 
-def _no_room_set_point(reason: str) -> Hc2RoomSetPoint:
+def _no_room_set_point(reason: str, code: str) -> Hc2RoomSetPoint:
     _LOGGER.debug("hc2 room set point: None, %s", reason)
-    return Hc2RoomSetPoint(None, None, None, HC2_ROOM_SET_POINT_RESOLUTION, reason)
+    return Hc2RoomSetPoint(None, None, None, HC2_ROOM_SET_POINT_RESOLUTION, reason, code)
 
 
 def _read_curve(data: Mapping) -> tuple[tuple[float, ...] | None, str | None]:
@@ -773,13 +816,13 @@ def derive_hc2_room_set_point(data: Mapping, reference: Hc2RoomSetPointReference
     point by point; logged at WARNING, calibrate again), value, low and high are None with a reason.
     """
     if reference is None:
-        return _no_room_set_point("no reference: calibrate with the set point shown on the display")
+        return _no_room_set_point("no reference: calibrate with the set point shown on the display", NOT_CALIBRATED)
     curve, missing = _read_curve(data)
     if curve is None:
-        return _no_room_set_point(f"{missing} is missing or not finite")
+        return _no_room_set_point(f"{missing} is missing or not finite", INPUT_UNAVAILABLE)
     shift, why = _uniform_shift(curve, reference.curve)
     if shift is None:
         _LOGGER.warning("hc2 room set point: the curve no longer matches the reference (%s); calibrate again", why)
-        return Hc2RoomSetPoint(None, None, None, HC2_ROOM_SET_POINT_RESOLUTION, why)
+        return Hc2RoomSetPoint(None, None, None, HC2_ROOM_SET_POINT_RESOLUTION, why, CALIBRATION_MISMATCH)
     value = reference.room_set_point + shift
     return Hc2RoomSetPoint(value, value - HC2_ROOM_SET_POINT_TOLERANCE, value + HC2_ROOM_SET_POINT_TOLERANCE)
