@@ -56,6 +56,7 @@ _ESTIMATED_KEYS = (
     "hc2_either_way_flow",  # ReturnEstimate mixer legs (requirement-51)
     "hc2_room_set_point",  # Hc2RoomSetPoint (requirement-53)
     "last_discharge_energy",  # BufferUseEvaluator.last.energy: assumed buffer volume (requirement-59)
+    "ground_heat",  # ground_loop.ground_heat: all of input 158 assumed to enter the refrigerant (requirement-61)
 )
 _COMPUTED_KEYS = (
     "starts_today", "hot_water_starts_today", "short_heating_runs_today", "running_hours_today",
@@ -63,6 +64,7 @@ _COMPUTED_KEYS = (
     "last_restart_margin", "last_cold_tail_share", "median_restart_margin_today", "median_cold_tail_share_today",
     "buffer_judgement",  # BufferUseEvaluator
     "curve_gap",  # buffer_use.curve_gap
+    "brine_temperature_difference",  # ground_loop.brine_temperature_difference (requirement-61)
 )
 #: Origin of every derived value key; the same on every model.
 DERIVED_ORIGINS = MappingProxyType({

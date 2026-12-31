@@ -64,11 +64,12 @@ def test_value_origin_rejects_unknown_input(model, key):
 # DHF-REQ: genesis-wp/requirement-60  DHF-TEST: genesis-wp/ac-266
 @pytest.mark.unit
 def test_every_derived_key_has_its_origin():
-    estimated = {"condenser_flow", "brine_flow", *RETURN_KEYS.values(), "hc2_room_set_point", "last_discharge_energy"}
+    estimated = {"condenser_flow", "brine_flow", *RETURN_KEYS.values(), "hc2_room_set_point", "last_discharge_energy",
+                 "ground_heat"}
     tracker = RunTracker(WPE)
     tracker.add(datetime(2026, 1, 15, 12, tzinfo=ZURICH), False, 4, elapsed=0)
     computed = {*tracker.values, "last_restart_margin", "last_cold_tail_share", "median_restart_margin_today",
-                "median_cold_tail_share_today", "buffer_judgement", "curve_gap"}
+                "median_cold_tail_share_today", "buffer_judgement", "curve_gap", "brine_temperature_difference"}
     assert set(DERIVED_ORIGINS) == estimated | computed
     for model in MODEL_NAMES:
         for key in estimated:
