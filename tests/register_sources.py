@@ -184,7 +184,25 @@ STIEBEL = "Stiebel doc 372257-47978-0071"
 THERMIA = "Thermia Genesis 17.1"
 # Heating circuit 2 curve, holdings 109-114: outdoor temperature [°C] per address; 115 has a longer row.
 _HC2_CURVE_OUTDOOR = {109: "17", 110: "10", 111: "5", 112: "0", 113: "-5", 114: "-15"}
+# Heat curve settings shared by both heating circuits, inputs 19-26: owner ruling 2026-12-31 (requirement-28,
+# issue-45, evidence formal_review-3 finding 4). The English names say "shared" although the Stiebel row of
+# input 19 ends in "Heizkreis 1"; name_de stays the Stiebel row text. Inputs 20-26 cite Thermia only.
+_CURVE_POINT_SUFFIX = {1: " (highest outdoor temperature)", 7: " (lowest outdoor temperature)"}
 WPE_I_071_LABELS = {
+    ("input", 19): {
+        "name": "Selected heat curve, shared by both heating circuits (supply set temperature at 0 °C outdoor)",
+        "name_de": "Ausgewählte Heizkurve, (System-) Solltemperatur bei 0°C Außentemperatur Heizkreis 1",
+        "source": f"{STIEBEL} 2.2, 30020",
+    },
+    **{
+        ("input", 19 + point): {
+            "name": f"Heat curve outdoor temperature point {point}{_CURVE_POINT_SUFFIX.get(point, '')},"
+                    " shared by both heating circuits",
+            "name_de": None,
+            "source": f"{THERMIA} 5.1 Heating system, {30020 + point}: Heat curve, X-coordinate {point}",
+        }
+        for point in range(1, 8)
+    },
     ("input", 18): {
         "name": "Calculated system supply set temperature (T33)",
         "name_de": "Berechneter Sollwert Systemzulauftemperatur auf T33",
