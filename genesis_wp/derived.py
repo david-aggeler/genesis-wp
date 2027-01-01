@@ -565,6 +565,16 @@ class HeatingCircuit2ReturnEstimator:
         self._last_timestamp: float | None = None
         self._estimate = NO_RETURN
 
+    # DHF-REQ: genesis-wp/requirement-63
+    def set_circuit_flow(self, circuit_flow: float) -> None:
+        """Replace the circuit flow [L/min]; a different value restarts the window (ac-286)."""
+        flow = _finite(circuit_flow)
+        if flow is None or flow <= 0:
+            raise ValueError(f"circuit_flow must be a positive finite number, got {circuit_flow!r}")
+        if flow != self.circuit_flow:
+            self._restart(f"circuit flow changed from {self.circuit_flow:.2f} to {flow:.2f} L/min")
+            self.circuit_flow = flow
+
     def add(self, timestamp_s: float, data: Mapping, condenser_flow: float | None) -> ReturnEstimate:
         """Add one update dict taken at ``timestamp_s`` [s, monotonic] with the condenser flow [L/min]
         at that time (for example :attr:`FlowEstimate.value`); returns the current estimate.

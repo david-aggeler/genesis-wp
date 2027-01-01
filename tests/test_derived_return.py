@@ -291,3 +291,33 @@ def test_a_restarted_return_window_logs_a_new_window_start_record(caplog):
     starts = window_starts(caplog)
     assert len(starts) == 1
     assert re.search(r"due at 2100 s\b", starts[0])
+
+
+# DHF-REQ: genesis-wp/requirement-63  DHF-TEST: genesis-wp/ac-286
+def test_a_new_circuit_flow_restarts_the_window():
+    est = estimator()
+    assert run(est, WINDOW).value is not None
+    est.set_circuit_flow(800 / 60)
+    assert est.circuit_flow == 800 / 60
+    estimate = est.add(31 * 60.0, warming(31 * 60.0, SLOPE), CONDENSER_FLOW)
+    assert estimate.value is None
+    assert estimate.reason_codes["hc2_return_temperature"] == "warming_up"
+
+
+# DHF-REQ: genesis-wp/requirement-63  DHF-TEST: genesis-wp/ac-286
+def test_the_same_circuit_flow_keeps_the_window():
+    est = estimator()
+    run(est, WINDOW)
+    est.set_circuit_flow(CIRCUIT_FLOW)
+    assert est.add(31 * 60.0, warming(31 * 60.0, SLOPE), CONDENSER_FLOW).value is not None
+
+
+# DHF-REQ: genesis-wp/requirement-63  DHF-TEST: genesis-wp/ac-286
+@pytest.mark.parametrize("bad", [0, -1, math.nan, math.inf, True, "13", None])
+def test_an_invalid_circuit_flow_raises_and_changes_nothing(bad):
+    est = estimator()
+    run(est, WINDOW)
+    with pytest.raises(ValueError):
+        est.set_circuit_flow(bad)
+    assert est.circuit_flow == CIRCUIT_FLOW
+    assert est.add(31 * 60.0, warming(31 * 60.0, SLOPE), CONDENSER_FLOW).value is not None
