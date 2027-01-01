@@ -14,14 +14,19 @@ are measured up to 0.6 and 1.3 m³/h and estimated beyond. Every reading is repr
 display step (0.1 m³/h, 0.1 m) except constant curve I with 11 open (model 0.70, display 0.6 m³/h).
 Another plant passes its own :class:`Hc2Circuit`; a different valve total is never scaled.
 
+Chart data (requirement-66): :func:`pump_curve` and :func:`circuit_curve` give (Q, H) points for a
+head over flow diagram; :data:`OWNER_READINGS` holds the readings the model is fitted to.
+
 Not modeled: AUTOADAPT, night setback and the GO app modes. Flow is reported in L/min for
 :class:`genesis_wp.derived.HeatingCircuit2ReturnEstimator` (origin estimated, key ``hc2_circuit_flow``).
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import NamedTuple
 
 from .derived import _finite
 from .provenance import NO_OPEN_VALVES, NOT_MODELED
@@ -57,6 +62,8 @@ CONSTANT_CURVE = {
     PumpLevel.III: MAX_CURVE,
 }
 _BISECTIONS = 60
+_DIGITS = 4  # chart point rounding: 0.1 mm head, 0.1 L/h flow
+_CIRCUIT_POINTS = 25
 
 
 def _count(value) -> bool:
@@ -89,6 +96,33 @@ class Hc2Circuit:
 
 #: The owner's heating circuit 2, 11 zone valves; fitted by genesis-wp-ha to the 2027-01-01 readings.
 OWNER_CIRCUIT = Hc2Circuit(total_valves=11, series_k=1.30, first_loop=0.05, loop=0.15)
+
+
+class Hc2Reading(NamedTuple):
+    """One FR2 display reading: open zone valves, setting, flow [m³/h] and head [m]."""
+
+    open_valves: int
+    mode: PumpMode
+    level: PumpLevel
+    flow: float
+    head: float
+
+
+_PP, _CP, _CC = PumpMode.PROPORTIONAL_PRESSURE, PumpMode.CONSTANT_PRESSURE, PumpMode.CONSTANT_CURVE
+_I, _II, _III = PumpLevel.I, PumpLevel.II, PumpLevel.III
+#: Owner display readings of 2027-01-01 (11 and 1 open) and of 2026-11-19, 2026-11-21 and 2027-01-01
+#: (8 open), relayed by genesis-wp-ha; a displayed range is stored as its midpoint (interface_spec-10).
+#: The last entry, constant curve I with 11 open, is the one the model misses (0.70 m³/h).
+OWNER_READINGS = (
+    Hc2Reading(11, _PP, _I, 0.9, 1.4), Hc2Reading(11, _PP, _II, 1.2, 2.3), Hc2Reading(11, _PP, _III, 1.5, 3.85),
+    Hc2Reading(11, _CP, _I, 0.9, 1.45), Hc2Reading(11, _CP, _II, 1.3, 2.95), Hc2Reading(11, _CP, _III, 1.5, 3.85),
+    Hc2Reading(11, _CC, _II, 1.3, 2.7), Hc2Reading(11, _CC, _III, 1.5, 3.85),
+    Hc2Reading(1, _PP, _I, 0.0, 1.05), Hc2Reading(1, _PP, _II, 0.05, 1.5), Hc2Reading(1, _PP, _III, 0.1, 2.5),
+    Hc2Reading(1, _CP, _I, 0.05, 1.45), Hc2Reading(1, _CP, _II, 0.1, 2.9), Hc2Reading(1, _CP, _III, 0.1, 4.45),
+    Hc2Reading(1, _CC, _I, 0.05, 1.0), Hc2Reading(1, _CC, _II, 0.1, 2.95), Hc2Reading(1, _CC, _III, 0.15, 5.9),
+    Hc2Reading(8, _CP, _I, 0.8, 1.4), Hc2Reading(8, _PP, _II, 1.1, 2.3), Hc2Reading(8, _PP, _II, 1.0, 2.2),
+    Hc2Reading(11, _CC, _I, 0.6, 0.9),
+)
 
 
 @dataclass(frozen=True)
@@ -137,6 +171,49 @@ def pump_head(mode, level, q: float) -> float | None:
     if not 0 <= q <= _curve_end(mode, level):
         return None
     return min(_setting_head(mode, level, q), _interpolate(MAX_CURVE, q))
+
+
+def _breakpoints(mode: PumpMode, level: PumpLevel, end: float) -> list[float]:
+    """Flows where the setting or the maximum curve bends, plus where the two cross, in [0, end]."""
+    setting = [q for q, _ in CONSTANT_CURVE[level]] if mode is PumpMode.CONSTANT_CURVE else []
+    flows = sorted({0.0, end, *setting, *(q for q, _ in MAX_CURVE if q <= end)})
+    crossings = []
+    for low, high in zip(flows, flows[1:]):
+        d_low = _setting_head(mode, level, low) - _interpolate(MAX_CURVE, low)
+        d_high = _setting_head(mode, level, high) - _interpolate(MAX_CURVE, high)
+        if d_low * d_high < 0:
+            crossings.append(low - d_low * (high - low) / (d_high - d_low))
+    return sorted(flows + crossings)
+
+
+def _collinear(a, b, c) -> bool:
+    return abs((b[1] - a[1]) * (c[0] - a[0]) - (c[1] - a[1]) * (b[0] - a[0])) < 1e-9
+
+
+# DHF-REQ: genesis-wp/requirement-66
+def pump_curve(mode, level) -> tuple[tuple[float, float], ...]:
+    """(Q [m³/h], H [m]) points of :func:`pump_head` from 0 to the setting curve end (ac-299).
+
+    Every bend of min(setting curve, maximum curve) is a point, so straight lines between the points
+    reproduce pump_head; points on a straight run are left out. Values rounded to 4 decimals.
+    """
+    mode, level = _member(PumpMode, mode, "mode"), _member(PumpLevel, level, "level")
+    points = [(q, pump_head(mode, level, q)) for q in _breakpoints(mode, level, _curve_end(mode, level))]
+    kept = [points[0]]
+    for point, following in zip(points[1:], points[2:]):
+        if not _collinear(kept[-1], point, following):
+            kept.append(point)
+    kept.append(points[-1])
+    return tuple((round(q, _DIGITS), round(h, _DIGITS)) for q, h in kept)
+
+
+def circuit_curve(open_valves: int, circuit: Hc2Circuit = OWNER_CIRCUIT) -> tuple[tuple[float, float], ...]:
+    """25 (Q [m³/h], H [m]) points of H = k(n)·Q² from 0 to CHART_END or the largest head of
+    MAX_CURVE, whichever comes first (ac-300); ValueError as :func:`circuit_k` (ac-301)."""
+    k = circuit_k(open_valves, circuit)
+    end = min(CHART_END, math.sqrt(max(h for _, h in MAX_CURVE) / k))
+    flows = [round(end * step / (_CIRCUIT_POINTS - 1), _DIGITS) for step in range(_CIRCUIT_POINTS)]
+    return tuple((q, round(k * q * q, _DIGITS)) for q in flows)
 
 
 def circuit_k(open_valves: int, circuit: Hc2Circuit = OWNER_CIRCUIT) -> float:
