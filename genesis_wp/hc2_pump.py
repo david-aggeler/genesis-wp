@@ -10,13 +10,17 @@ installation and operating instructions (TM090145 to TM090147), read to about ±
 - Neither: None, not_configured. Constant curve I and II (only their shut-off heads are charted), or
   no crossing within the charted 0 … 3.85 m³/h: None, not_modeled.
 
+hc2_flow_table (requirement-64) gives all nine settings from several display readings: a row with a
+reading uses it; the others use the curve with a circuit curve constant combined from all readings.
+
 Not modeled: AUTOADAPT, night setback and the GO app modes. Flow is reported in L/min for
 :class:`genesis_wp.derived.HeatingCircuit2ReturnEstimator` (origin estimated, key ``hc2_circuit_flow``).
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from .derived import _finite
@@ -47,6 +51,8 @@ CHART_END = MAX_CURVE[-1][0]
 PROPORTIONAL = {PumpLevel.I: (1.0, 2.7, 2.0), PumpLevel.II: (1.5, 2.05, 3.0), PumpLevel.III: (2.3, 1.2, 4.6)}
 CONSTANT = {PumpLevel.I: 1.5, PumpLevel.II: 3.0, PumpLevel.III: 4.5}  # constant pressure head [m]
 _BISECTIONS = 60
+#: Display resolution [m³/h] (relayed by wpe-ha-1; consistent with the readings 0.8 and 1.1).
+DISPLAY_STEP = 0.1
 
 
 @dataclass(frozen=True)
@@ -83,6 +89,14 @@ class Hc2PumpFlow:
     source: str | None = None
     reason_code: str | None = None
     circuit_k: float | None = None
+
+
+@dataclass(frozen=True)
+class Hc2FlowRow:
+    """One FR2 setting: the flow to use and the (low, high) curve flow range [L/min], or None."""
+
+    used: Hc2PumpFlow
+    curve_range: tuple[float, float] | None
 
 
 def _member(enum, value, name: str):
@@ -150,3 +164,70 @@ def hc2_circuit_flow(settings: Hc2PumpSettings) -> Hc2PumpFlow:
     if q is None:
         return Hc2PumpFlow(None, reason_code=NOT_MODELED)
     return Hc2PumpFlow(_flow(q), round(settings.circuit_k * q * q, 2), "curve", None, settings.circuit_k)
+
+
+def _reading_constant(settings: Hc2PumpSettings) -> tuple[float, float] | None:
+    """(k, weight) of a display reading, or None on an unmodeled setting.
+
+    The weight is 1 / w², w half the spread of k over the display rounding band q ± DISPLAY_STEP / 2,
+    its lower end at least q / 2.
+    """
+    q = settings.display_flow
+    if pump_head(settings, q) is None:
+        return None
+    low = max(q - DISPLAY_STEP / 2, q / 2)
+    high = q + DISPLAY_STEP / 2
+
+    def k_at(x: float) -> float:
+        return pump_head(settings, x) / (x * x)
+
+    half_width = abs(k_at(low) - k_at(high)) / 2
+    return k_at(q), 1.0 / half_width**2
+
+
+def _parse_readings(readings: Mapping) -> dict[tuple[PumpMode, PumpLevel], Hc2PumpSettings]:
+    if not isinstance(readings, Mapping):
+        raise ValueError(f"readings must be a mapping, got {readings!r}")
+    parsed = {}
+    for key, reading in readings.items():
+        if not isinstance(key, tuple) or len(key) != 2:
+            raise ValueError(f"reading key must be a (mode, level) pair, got {key!r}")
+        settings = Hc2PumpSettings(key[0], key[1], display_flow=reading)
+        parsed[(settings.mode, settings.level)] = settings
+    return parsed
+
+
+def _curve_row(mode: PumpMode, level: PumpLevel, constants: list[float], combined: float) -> Hc2FlowRow:
+    used = hc2_circuit_flow(Hc2PumpSettings(mode, level, circuit_k=combined))
+    if used.flow is not None:
+        used = replace(used, circuit_k=round(combined, 3))
+    flows = [hc2_circuit_flow(Hc2PumpSettings(mode, level, circuit_k=k)).flow for k in [*constants, combined]]
+    flows = [flow for flow in flows if flow is not None]
+    return Hc2FlowRow(used, (min(flows), max(flows)) if flows else None)
+
+
+# DHF-REQ: genesis-wp/requirement-64
+def hc2_flow_table(readings: Mapping) -> dict[tuple[PumpMode, PumpLevel], Hc2FlowRow]:
+    """All nine FR2 settings from display readings [m³/h] keyed by (mode, level) (ac-289 to ac-293).
+
+    The combined circuit constant is the inverse-variance weighted mean of the single-reading
+    constants, so it lies within them; curve_range is the envelope of the setting's curve flows under
+    the single constants and the combined one.
+    """
+    parsed = _parse_readings(readings)
+    weighted = [c for c in (_reading_constant(s) for s in parsed.values()) if c is not None]
+    constants = [k for k, _ in weighted]
+    combined = sum(k * w for k, w in weighted) / sum(w for _, w in weighted) if weighted else None
+    return {(mode, level): _table_row(mode, level, parsed.get((mode, level)), constants, combined)
+            for mode in PumpMode for level in PumpLevel}
+
+
+def _table_row(mode, level, reading: Hc2PumpSettings | None, constants: list[float],
+               combined: float | None) -> Hc2FlowRow:
+    modeled = pump_head(Hc2PumpSettings(mode, level), 0.0) is not None
+    row = _curve_row(mode, level, constants, combined) if modeled and combined is not None else None
+    if reading is not None:
+        return Hc2FlowRow(hc2_circuit_flow(reading), row.curve_range if row else None)
+    if row is not None:
+        return row
+    return Hc2FlowRow(Hc2PumpFlow(None, reason_code=NOT_CONFIGURED if modeled else NOT_MODELED), None)
