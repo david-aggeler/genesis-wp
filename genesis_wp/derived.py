@@ -691,6 +691,8 @@ class HeatingCircuit2ReturnEstimator:
                           self.min_mixer_delta_t)
             return legs
         hot = _finite(60.0 * heat / (self.fluid.volumetric_heat_capacity * delta_t))
+        if hot is not None and self.circuit_flow < hot <= self.circuit_flow * (1.0 + _FULLY_OPEN_TOLERANCE):
+            hot = self.circuit_flow  # T32 = T33: a fully open mixer, above the bound only by rounding (ac-288)
         if hot is None or not 0.0 <= hot <= self.circuit_flow:
             _LOGGER.debug("hc2 mixer legs: hot-port flow %s L/min outside 0 … %.2f L/min", hot, self.circuit_flow)
             return legs
@@ -699,6 +701,10 @@ class HeatingCircuit2ReturnEstimator:
                       self.circuit_flow - hot, either)
         return {**legs, "hot_port_flow": hot, "bypass_flow": self.circuit_flow - hot, "buffer_return_flow": hot,
                 "either_way_flow": either}
+
+
+#: Relative excess of the hot-port flow over the circuit flow that is float rounding, not a T32 above T33.
+_FULLY_OPEN_TOLERANCE = 1e-9
 
 
 def _leg_condenser_flow(data: Mapping, condenser_flow) -> float | None:

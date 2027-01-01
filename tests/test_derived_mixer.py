@@ -10,6 +10,8 @@ import math
 
 import pytest
 
+from genesis_wp.derived import HeatingCircuit2ReturnEstimator
+
 from tests.test_derived_return import (
     BASE, CIRCUIT_FLOW, COMPRESSOR, CONDENSER_FLOW, Q_CONDENSER, SLOPE, T8, T9, T32, T33, VHC, VOLUME,
     estimator, expected, warming,
@@ -127,3 +129,24 @@ def test_condenser_flow_uses_the_estimate_and_0_only_with_the_pump_off(pump, flo
     else:
         assert estimate.heat_pump_return_flow == pytest.approx(bottom)
         assert estimate.either_way_flow == pytest.approx(bottom - estimate.hot_port_flow)
+
+
+# DHF-REQ: genesis-wp/requirement-51  DHF-TEST: genesis-wp/ac-288
+@pytest.mark.parametrize("circuit_flow", [18.33, 20.0, 16.67, 1100 / 60, 13.33])
+def test_a_fully_open_mixer_sends_the_whole_circuit_flow_through_the_hot_port(circuit_flow):
+    samples = [{**s, T32: s[T33]} for s in window(SLOPE)]
+    est = HeatingCircuit2ReturnEstimator(VOLUME, circuit_flow, min_mixer_delta_t=0.01)
+    estimate = feed(est, samples, [CONDENSER_FLOW] * len(samples))
+    assert estimate.hot_port_flow == pytest.approx(circuit_flow, abs=1e-9)
+    assert estimate.buffer_return_flow == pytest.approx(circuit_flow, abs=1e-9)
+    assert estimate.bypass_flow == pytest.approx(0.0, abs=1e-9)
+    assert estimate.hot_port_flow <= circuit_flow and estimate.bypass_flow >= 0.0
+
+
+# DHF-REQ: genesis-wp/requirement-51  DHF-TEST: genesis-wp/ac-203
+def test_a_supply_above_the_hot_inlet_still_drops_the_legs():
+    samples = [{**s, T32: s[T33] + 0.05} for s in window(SLOPE)]
+    est = HeatingCircuit2ReturnEstimator(VOLUME, CIRCUIT_FLOW, min_mixer_delta_t=0.01)
+    estimate = feed(est, samples, [CONDENSER_FLOW] * len(samples))
+    assert estimate.value is not None
+    assert estimate.hot_port_flow is None and estimate.bypass_flow is None
