@@ -238,8 +238,9 @@ def test_the_plant_constants_are_required():
         HeatingCircuit2ReturnEstimator(VOLUME)  # type: ignore[call-arg]
 
 
-@pytest.mark.parametrize("value", INVALID_CONSTANTS)
-@pytest.mark.parametrize("position", [0, 1])
+# circuit_flow None means unknown (requirement-65, ac-298), so it is no invalid circuit flow.
+@pytest.mark.parametrize("value, position", [(value, position) for position in (0, 1) for value in INVALID_CONSTANTS
+                                             if not (value is None and position == 1)])
 def test_the_constructor_rejects_an_implausible_plant_constant(value, position):
     arguments = [VOLUME, CIRCUIT_FLOW]
     arguments[position] = value
@@ -293,27 +294,66 @@ def test_a_restarted_return_window_logs_a_new_window_start_record(caplog):
     assert re.search(r"due at 2100 s\b", starts[0])
 
 
-# DHF-REQ: genesis-wp/requirement-63  DHF-TEST: genesis-wp/ac-286
-def test_a_new_circuit_flow_restarts_the_window():
+FLOWS = [800 / 60, 1100 / 60, 1300 / 60]  # L/min: 8, 11 and more valves' worth
+
+
+def varying_run(est, flows, samples=WINDOW):
+    """Add ``samples`` 60 s apart, setting the circuit flow to ``flows[i % len(flows)]`` before each add."""
+    estimate = None
+    for i, data in enumerate(samples):
+        est.set_circuit_flow(flows[i % len(flows)])
+        estimate = est.add(60.0 * i, data, CONDENSER_FLOW)
+    return estimate
+
+
+# DHF-REQ: genesis-wp/requirement-65  DHF-TEST: genesis-wp/ac-297
+def test_a_circuit_flow_change_keeps_the_window():
     est = estimator()
     assert run(est, WINDOW).value is not None
-    est.set_circuit_flow(800 / 60)
-    assert est.circuit_flow == 800 / 60
-    estimate = est.add(31 * 60.0, warming(31 * 60.0, SLOPE), CONDENSER_FLOW)
+    for i, flow in enumerate(FLOWS * 3):  # nine changes within 9 min
+        est.set_circuit_flow(flow)
+        estimate = est.add((31 + i) * 60.0, warming((31 + i) * 60.0, SLOPE), CONDENSER_FLOW)
+        assert estimate.value is not None
+        assert "hc2_return_temperature" not in estimate.reason_codes
+    assert est.circuit_flow == FLOWS[-1]
+
+
+# DHF-TEST: genesis-wp/ac-297
+def test_a_varying_flow_uses_the_flow_weighted_supply_and_the_mean_flow():
+    samples = [{**data, T32: 28.1 + 0.4 * (i % 3)} for i, data in enumerate(WINDOW)]
+    estimate = varying_run(estimator(), FLOWS, samples)
+    closing = list(enumerate(samples))[1:]  # each 60 s interval carries its closing sample
+    flows = [FLOWS[i % 3] for i, _ in closing]
+    mean_flow = sum(flows) / len(flows)
+    weighted_supply = sum(f * data[T32] for f, (_, data) in zip(flows, closing)) / sum(flows)
+    assert estimate.value == pytest.approx(weighted_supply - estimate.heat / (mean_flow / 60 * VHC), abs=1e-9)
+    assert estimate.hot_port_flow + estimate.bypass_flow == pytest.approx(mean_flow, abs=1e-9)
+
+
+# DHF-TEST: genesis-wp/ac-297
+def test_an_unchanged_flow_gives_the_constant_flow_estimate():
+    constant = run(estimator(), WINDOW)
+    assert varying_run(estimator(), [CIRCUIT_FLOW]) == constant
+    assert constant.value == pytest.approx(expected(constant.heat), abs=1e-9)
+
+
+# DHF-TEST: genesis-wp/ac-298
+def test_an_unknown_circuit_flow_keeps_samples_out_of_the_window():
+    est = HeatingCircuit2ReturnEstimator(VOLUME, None)
+    estimate = run(est, WINDOW)
     assert estimate.value is None
-    assert estimate.reason_codes["hc2_return_temperature"] == "warming_up"
-
-
-# DHF-REQ: genesis-wp/requirement-63  DHF-TEST: genesis-wp/ac-286
-def test_the_same_circuit_flow_keeps_the_window():
-    est = estimator()
-    run(est, WINDOW)
+    assert estimate.reason_codes["hc2_return_temperature"] == "input_unavailable"
     est.set_circuit_flow(CIRCUIT_FLOW)
-    assert est.add(31 * 60.0, warming(31 * 60.0, SLOPE), CONDENSER_FLOW).value is not None
+    assert run(est, WINDOW, start=31 * 60.0).value is not None
+    est.set_circuit_flow(None)
+    estimate = est.add(62 * 60.0, BASE, CONDENSER_FLOW)
+    assert estimate.reason_codes["hc2_return_temperature"] == "input_unavailable"
+    est.set_circuit_flow(CIRCUIT_FLOW)
+    assert est.add(63 * 60.0, BASE, CONDENSER_FLOW).reason_codes["hc2_return_temperature"] == "warming_up"
 
 
-# DHF-REQ: genesis-wp/requirement-63  DHF-TEST: genesis-wp/ac-286
-@pytest.mark.parametrize("bad", [0, -1, math.nan, math.inf, True, "13", None])
+# DHF-TEST: genesis-wp/ac-298
+@pytest.mark.parametrize("bad", [0, -1, math.nan, math.inf, True, "13"])
 def test_an_invalid_circuit_flow_raises_and_changes_nothing(bad):
     est = estimator()
     run(est, WINDOW)
@@ -321,3 +361,9 @@ def test_an_invalid_circuit_flow_raises_and_changes_nothing(bad):
         est.set_circuit_flow(bad)
     assert est.circuit_flow == CIRCUIT_FLOW
     assert est.add(31 * 60.0, warming(31 * 60.0, SLOPE), CONDENSER_FLOW).value is not None
+
+
+@pytest.mark.parametrize("bad", [0, -1, math.nan, True, "13"])
+def test_an_invalid_constructor_circuit_flow_raises(bad):
+    with pytest.raises(ValueError):
+        HeatingCircuit2ReturnEstimator(VOLUME, bad)
