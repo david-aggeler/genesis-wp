@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from genesis_wp import ThermiaGenesis
-from genesis_wp.const import KEY_NOT_FITTED, MODEL_MEGA, MODEL_STIEBEL_WPE_I_071, REGISTERS
+from genesis_wp.const import KEY_INVALID, KEY_NOT_FITTED, MODEL_CALIBRA_RXT, MODEL_MEGA, MODEL_STIEBEL_WPE_I_071, REGISTERS
 
 from .harness import PROFILE_606, PROFILE_615, WPE_I_KIND, emulator_client
 
@@ -70,11 +70,42 @@ async def test_other_models_are_not_affected(mock_modbus_unit):
     assert data["input_tap_water_top_temperature"] == 200.0
 
 
-def test_declarations_name_only_the_wpe_i_model():
-    declared = {name: meta[KEY_NOT_FITTED] for name, meta in REGISTERS.items() if KEY_NOT_FITTED in meta}
-    assert declared, "no sentinel declarations"
+@pytest.mark.parametrize("key", [KEY_NOT_FITTED, KEY_INVALID])
+def test_declarations_name_only_the_wpe_i_model(key):
+    declared = {name: meta[key] for name, meta in REGISTERS.items() if key in meta}
+    assert declared, f"no {key} declarations"
     for name, per_model in declared.items():
         assert set(per_model) == {MODEL_STIEBEL_WPE_I_071}, name
+
+
+def test_no_register_declares_both_a_sentinel_and_an_invalid_value():
+    assert not [name for name, meta in REGISTERS.items() if KEY_NOT_FITTED in meta and KEY_INVALID in meta]
+
+
+# Owner decision 2027-01-02 (issue-46): raw 200 on input 319 is an invalid reading; the sensor is fitted.
+# DHF-REQ: genesis-wp/requirement-3  DHF-TEST: genesis-wp/ac-303
+@pytest.mark.parametrize("profile", [PROFILE_606, PROFILE_615])
+async def test_inverter_temperature_raw_200_decodes_to_none(start_emulator, profile):
+    assert REGISTERS["input_inverter_temperature"][KEY_INVALID] == {MODEL_STIEBEL_WPE_I_071: 200}
+    emu = await start_emulator(profile, overrides={("input_registers", 319): 200})
+    data = await update(emu, "input_inverter_temperature")
+    assert data["input_inverter_temperature"] is None
+
+
+# DHF-TEST: genesis-wp/ac-303
+@pytest.mark.parametrize("raw", [31, 199, 201])
+async def test_inverter_temperature_other_raw_values_are_degrees(start_emulator, raw):
+    emu = await start_emulator(PROFILE_615, overrides={("input_registers", 319): raw})
+    data = await update(emu, "input_inverter_temperature")
+    assert data["input_inverter_temperature"] == raw
+
+
+async def test_invalid_value_is_per_model(mock_modbus_unit):
+    """The Calibra RXT also enables input 319 but declares no invalid value: raw 200 stays 200."""
+    mock_modbus_unit.load_raw({"input": {319: 200}})
+    client = ThermiaGenesis(unit=mock_modbus_unit, kind=MODEL_CALIBRA_RXT, delay=0)
+    data = await client.async_update(only_registers=["input_inverter_temperature"])
+    assert data["input_inverter_temperature"] == 200
 
 
 # Measured correction (issue-2, owner-confirmed 2026-11-24): every read of the plant shows raw 0

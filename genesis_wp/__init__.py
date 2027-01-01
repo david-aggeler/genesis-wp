@@ -409,6 +409,8 @@ class ThermiaGenesis:  # pylint:disable=too-many-instance-attributes
             reason = check(name)
             if reason is not None:
                 return reason
+        if self._raw.get(name) == meta.get(KEY_INVALID, {}).get(self._kind):
+            return _provenance.NO_VALID_READING
         return _provenance.NOT_USED if _provenance.value_origin(self._kind, name) == _provenance.CONTROLLER_CALCULATED \
             else _provenance.NOT_FITTED
 
@@ -432,8 +434,7 @@ class ThermiaGenesis:  # pylint:disable=too-many-instance-attributes
         condition = REGISTERS[name].get(KEY_VALID_WHEN, {}).get(self._kind)
         if condition is not None and condition[0] not in self._raw:
             return _provenance.NOT_READ
-        not_fitted = REGISTERS[name].get(KEY_NOT_FITTED, {}).get(self._kind)
-        if not_fitted is None or self._raw.get(name) != not_fitted:
+        if self._raw.get(name) not in _declared_none(REGISTERS[name], self._kind):
             return _provenance.NOT_READ  # no other path yields None; reported as unread rather than guessed
         return None
 
@@ -654,14 +655,19 @@ class ThermiaGenesis:  # pylint:disable=too-many-instance-attributes
             chunk[KEY_REG_TYPE], chunk["start"], chunk["start"] + length - 1, reason, len(names), ", ".join(names),
         )
 
+def _declared_none(info, model) -> tuple:
+    """Raw values the register map declares as None on ``model``: not-fitted sentinel and invalid value."""
+    return tuple(v for v in (info.get(KEY_NOT_FITTED, {}).get(model), info.get(KEY_INVALID, {}).get(model))
+                 if v is not None)
+
+
 # DHF-REQ: genesis-wp/requirement-42
 def decode_register(name, words, offset, model, registers=REGISTERS):
     """Decode one register from its chunk's words, driven by its register fields."""
     info = registers[name]
     val = words[offset]
-    not_fitted = info.get(KEY_NOT_FITTED, {}).get(model)
-    if not_fitted is not None and val == not_fitted:
-        return None  # sensor not fitted
+    if val in _declared_none(info, model):
+        return None  # sensor not fitted, or no valid reading
     datatype = info[KEY_DATATYPE]
     if datatype == TYPE_STATUS:
         val = _decode_status_value(info, val, model)
