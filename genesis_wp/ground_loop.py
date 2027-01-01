@@ -8,8 +8,9 @@ I/O-free and stateless. The caller passes ``client.data`` and ``client.unread`` 
 
 The difference is exact arithmetic (origin computed). Without brine flow it describes no heat
 transfer, so it is None while the brine pump stands still. Ground heat assumes all electrical input
-in input 158 enters the refrigerant circuit, so it is an estimate and an upper bound (origin
-estimated). It is the brine energy balance the brine FlowEstimator rests on (requirement-31), so a
+in input 158 enters the refrigerant circuit, so it is an estimate (origin estimated) and, given an
+accurate input 157, a lower bound: if only a share η ≤ 1 of 158 enters, the heat taken from the
+brine is 157 − η·158 ≥ 157 − 158 (issue-47). It is the brine energy balance the brine FlowEstimator rests on (requirement-31), so a
 flow × ΔT product would only return the same value.
 
 Each value is None with a reason code (requirement-60): conditions_not_met while the gate signal is
