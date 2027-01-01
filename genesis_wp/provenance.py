@@ -65,6 +65,7 @@ _COMPUTED_KEYS = (
     "buffer_judgement",  # BufferUseEvaluator
     "curve_gap",  # buffer_use.curve_gap
     "brine_temperature_difference",  # ground_loop.brine_temperature_difference (requirement-61)
+    "metered_power",  # power_meter.metered_power: external meter, optionally minus a second (requirement-62)
 )
 #: Origin of every derived value key; the same on every model.
 DERIVED_ORIGINS = MappingProxyType({
