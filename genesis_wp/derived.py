@@ -503,6 +503,7 @@ class _CircuitSample:
     supply: float  # T32 [°C]
     hot_inlet: float  # T33 [°C], the TR9 port B inlet
     condenser_flow: float | None  # [L/min] for the mixer legs; None when unknown
+    circuit_flow: float  # [L/min] heating circuit 2 flow set when the sample was added
 
 
 def _flag(data: Mapping, key: str) -> bool | None:
@@ -532,13 +533,14 @@ def _mean(values) -> float | None:
 class HeatingCircuit2ReturnEstimator:
     """Windowed buffer energy-balance estimate of the heating circuit 2 return; feed it with :meth:`add`.
 
-    ``buffer_volume`` [L] and ``circuit_flow`` [L/min] are this plant's constants and have no
-    default. Every sample in the window must have the circuit 2 pump signal on, passive cooling
+    ``buffer_volume`` [L] is this plant's constant. ``circuit_flow`` [L/min] is the heating circuit 2
+    flow, or None while unknown; :meth:`set_circuit_flow` changes it at runtime without restarting the
+    window, and the estimate uses the window's time-mean flow (requirement-65). Every sample in the window must have the circuit 2 pump signal on, passive cooling
     off and known, T31, T33 and T32, and while the compressor signal is on also T8, T9 and the
     condenser flow; anything else, a gap above ``max_gap_s`` or a clock step back restarts it.
     """
 
-    def __init__(self, buffer_volume: float, circuit_flow: float, *, fluid: Fluid | None = None,
+    def __init__(self, buffer_volume: float, circuit_flow: float | None, *, fluid: Fluid | None = None,
                  window_s: float = 1800.0, edge_s: float = 180.0, max_gap_s: float = 120.0,
                  min_mixer_delta_t: float = MIN_MIXER_DELTA_T) -> None:
         if fluid is not None and not isinstance(fluid, Fluid):
@@ -546,8 +548,8 @@ class HeatingCircuit2ReturnEstimator:
         if _finite(min_mixer_delta_t) is None or min_mixer_delta_t <= 0:
             raise ValueError(f"min_mixer_delta_t must be a positive finite number, got {min_mixer_delta_t!r}")
         self.min_mixer_delta_t = float(min_mixer_delta_t)
-        values = (("buffer_volume", buffer_volume), ("circuit_flow", circuit_flow), ("window_s", window_s),
-                  ("edge_s", edge_s), ("max_gap_s", max_gap_s))
+        values = (("buffer_volume", buffer_volume), ("window_s", window_s), ("edge_s", edge_s),
+                  ("max_gap_s", max_gap_s))
         for name, value in values:
             if _finite(value) is None or value <= 0:
                 raise ValueError(f"{name} must be a positive finite number, got {value!r}")
@@ -556,7 +558,7 @@ class HeatingCircuit2ReturnEstimator:
             raise ValueError(f"need 2 × edge_s and max_gap_s below window_s, got edge_s={edge_s!r}, "
                              f"max_gap_s={max_gap_s!r}, window_s={window_s!r}")
         self.buffer_volume = float(buffer_volume)
-        self.circuit_flow = float(circuit_flow)
+        self.circuit_flow = _circuit_flow(circuit_flow)
         self.fluid = fluid or WATER
         self.window_s = float(window_s)
         self.edge_s = float(edge_s)
@@ -565,15 +567,16 @@ class HeatingCircuit2ReturnEstimator:
         self._last_timestamp: float | None = None
         self._estimate = NO_RETURN
 
-    # DHF-REQ: genesis-wp/requirement-63
-    def set_circuit_flow(self, circuit_flow: float) -> None:
-        """Replace the circuit flow [L/min]; a different value restarts the window (ac-286)."""
-        flow = _finite(circuit_flow)
-        if flow is None or flow <= 0:
-            raise ValueError(f"circuit_flow must be a positive finite number, got {circuit_flow!r}")
+    # DHF-REQ: genesis-wp/requirement-65
+    def set_circuit_flow(self, circuit_flow: float | None) -> None:
+        """Set the circuit flow [L/min] for the samples added from now on, or None while unknown.
+
+        The window is kept (ac-297); call it when the flow changes, before the next :meth:`add`.
+        """
+        flow = _circuit_flow(circuit_flow)
         if flow != self.circuit_flow:
-            self._restart(f"circuit flow changed from {self.circuit_flow:.2f} to {flow:.2f} L/min")
-            self.circuit_flow = flow
+            _LOGGER.debug("hc2 return: circuit flow %s → %s L/min", self.circuit_flow, flow)
+        self.circuit_flow = flow
 
     def add(self, timestamp_s: float, data: Mapping, condenser_flow: float | None) -> ReturnEstimate:
         """Add one update dict taken at ``timestamp_s`` [s, monotonic] with the condenser flow [L/min]
@@ -612,6 +615,8 @@ class HeatingCircuit2ReturnEstimator:
         reason = _gate(data)
         if reason is not None:
             return reason
+        if self.circuit_flow is None:
+            return INPUT_UNAVAILABLE, "circuit flow unknown"
         heat = self._condenser_heat(data, condenser_flow)
         buffer = [_finite(data.get(key)) for key in HC2_BUFFER]
         supply = _finite(data.get(HC2_SUPPLY))
@@ -620,7 +625,8 @@ class HeatingCircuit2ReturnEstimator:
         mean = _mean(buffer)
         if mean is None:
             return INPUT_UNAVAILABLE, f"buffer mean of {buffer} not finite"
-        return _CircuitSample(timestamp, heat, mean, supply, buffer[1], _leg_condenser_flow(data, condenser_flow))
+        return _CircuitSample(timestamp, heat, mean, supply, buffer[1], _leg_condenser_flow(data, condenser_flow),
+                              self.circuit_flow)
 
     def _condenser_heat(self, data: Mapping, condenser_flow) -> float | None:
         """Condenser heat [kW]: 0 with the compressor signal off, None when it cannot be computed."""
@@ -660,7 +666,8 @@ class HeatingCircuit2ReturnEstimator:
         window = self._window
         if len(window) < 2 or window[-1].timestamp - window[0].timestamp < self.window_s:
             return NO_RETURN, WARMING_UP
-        energy, supply_time, inlet_time, condenser_time, duration = _window_sums(window)
+        sums = _window_sums(window)
+        energy, inlet_time, condenser_time, duration = sums.energy, sums.inlet, sums.condenser_flow, sums.duration
         slope = self._buffer_slope()
         capacity = self.fluid.volumetric_heat_capacity
         condenser = _finite(energy / duration)
@@ -668,9 +675,11 @@ class HeatingCircuit2ReturnEstimator:
             _LOGGER.debug("hc2 return: condenser heat %s kW or buffer slope %s K/s not finite", condenser, slope)
             return NO_RETURN, INPUT_UNAVAILABLE
         heat = _finite(condenser - self.buffer_volume * capacity * slope)
-        supply = _finite(supply_time / duration)
+        # Constant return over the window: Σ f·T32·dt / Σ f·dt − heat / (c · mean flow) (ac-297).
+        circuit_flow = _finite(sums.circuit_flow / duration)
+        supply = _finite(sums.flow_supply / sums.circuit_flow)
         value = None if heat is None or supply is None else _finite(
-            supply - heat / (self.circuit_flow / 60.0 * capacity))
+            supply - heat / (circuit_flow / 60.0 * capacity))
         if value is None or heat < 0:
             _LOGGER.debug("hc2 return: no value (condenser %.3f kW, buffer slope %s K/s, circuit heat %s kW)",
                           condenser, slope, heat)
@@ -679,11 +688,12 @@ class HeatingCircuit2ReturnEstimator:
                       value, heat, condenser, slope)
         condenser_flow = None if condenser_time is None else _finite(condenser_time / duration)
         return ReturnEstimate(value, heat, **self._mixer_legs(heat, value, _finite(inlet_time / duration),
-                                                               condenser_flow)), None
+                                                               condenser_flow, circuit_flow)), None
 
     def _mixer_legs(self, heat: float, t_return: float, hot_inlet: float | None,
-                    condenser_flow: float | None) -> dict:
-        """The mixer leg flows [L/min] (requirement-51); a leg is None when it cannot be stated."""
+                    condenser_flow: float | None, circuit_flow: float) -> dict:
+        """The mixer leg flows [L/min] (requirement-51) within the window's mean ``circuit_flow``; a leg is
+        None when it cannot be stated."""
         legs = {"heat_pump_return_flow": condenser_flow}
         delta_t = None if hot_inlet is None else _finite(hot_inlet - t_return)
         if delta_t is None or delta_t < self.min_mixer_delta_t:
@@ -691,15 +701,15 @@ class HeatingCircuit2ReturnEstimator:
                           self.min_mixer_delta_t)
             return legs
         hot = _finite(60.0 * heat / (self.fluid.volumetric_heat_capacity * delta_t))
-        if hot is not None and self.circuit_flow < hot <= self.circuit_flow * (1.0 + _FULLY_OPEN_TOLERANCE):
-            hot = self.circuit_flow  # T32 = T33: a fully open mixer, above the bound only by rounding (ac-288)
-        if hot is None or not 0.0 <= hot <= self.circuit_flow:
-            _LOGGER.debug("hc2 mixer legs: hot-port flow %s L/min outside 0 … %.2f L/min", hot, self.circuit_flow)
+        if hot is not None and circuit_flow < hot <= circuit_flow * (1.0 + _FULLY_OPEN_TOLERANCE):
+            hot = circuit_flow  # T32 = T33: a fully open mixer, above the bound only by rounding (ac-288)
+        if hot is None or not 0.0 <= hot <= circuit_flow:
+            _LOGGER.debug("hc2 mixer legs: hot-port flow %s L/min outside 0 … %.2f L/min", hot, circuit_flow)
             return legs
         either = None if condenser_flow is None else _finite(condenser_flow - hot)
         _LOGGER.debug("hc2 mixer legs: hot port %.2f, bypass %.2f, either-way %s L/min", hot,
-                      self.circuit_flow - hot, either)
-        return {**legs, "hot_port_flow": hot, "bypass_flow": self.circuit_flow - hot, "buffer_return_flow": hot,
+                      circuit_flow - hot, either)
+        return {**legs, "hot_port_flow": hot, "bypass_flow": circuit_flow - hot, "buffer_return_flow": hot,
                 "either_way_flow": either}
 
 
@@ -715,19 +725,42 @@ def _leg_condenser_flow(data: Mapping, condenser_flow) -> float | None:
     return 0.0 if _flag(data, HC2_CONDENSER_PUMP) is False else None
 
 
-def _window_sums(window) -> tuple[float, float, float, float | None, float]:
+@dataclass
+class _WindowSums:
+    """Time integrals over a window: heat [kJ], T33 [K·s], flows [L/min·s], f·T32 [L/min·K·s], time [s]."""
+
+    energy: float = 0.0
+    inlet: float = 0.0
+    circuit_flow: float = 0.0
+    flow_supply: float = 0.0
+    duration: float = 0.0
+    condenser_flow: float | None = 0.0
+
+
+def _window_sums(window) -> _WindowSums:
     """Time integrals over the window's intervals; each interval carries its closing sample."""
-    energy = supply_time = inlet_time = duration = 0.0
-    condenser_time: float | None = 0.0
+    sums = _WindowSums()
     for previous, current in zip(window, list(window)[1:]):
         dt = current.timestamp - previous.timestamp
-        energy += current.condenser_heat * dt
-        supply_time += current.supply * dt
-        inlet_time += current.hot_inlet * dt
-        duration += dt
-        if condenser_time is not None:
-            condenser_time = None if current.condenser_flow is None else condenser_time + current.condenser_flow * dt
-    return energy, supply_time, inlet_time, condenser_time, duration
+        sums.energy += current.condenser_heat * dt
+        sums.inlet += current.hot_inlet * dt
+        sums.circuit_flow += current.circuit_flow * dt
+        sums.flow_supply += current.circuit_flow * current.supply * dt
+        sums.duration += dt
+        if sums.condenser_flow is not None:
+            sums.condenser_flow = (None if current.condenser_flow is None
+                                   else sums.condenser_flow + current.condenser_flow * dt)
+    return sums
+
+
+def _circuit_flow(value) -> float | None:
+    """A circuit flow [L/min]: None, or a positive finite number; anything else raises."""
+    if value is None:
+        return None
+    flow = _finite(value)
+    if flow is None or flow <= 0:
+        raise ValueError(f"circuit_flow must be a positive finite number or None, got {value!r}")
+    return flow
 
 
 # Heating circuit 2 room set point (requirement-53)

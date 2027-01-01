@@ -44,11 +44,12 @@ NOT_CALIBRATED = "not_calibrated"  # no calibration reference (HC2 room set poin
 CALIBRATION_MISMATCH = "calibration_mismatch"  # the inputs no longer match the calibration reference
 NO_COMPLETED_RUN = "no_completed_run"  # no compressor run completed today
 NO_COMPLETED_DISCHARGE = "no_completed_discharge"  # no buffer discharge phase completed (today)
-NOT_MODELED = "not_modeled"  # the library has no model for the configured setting (FR2 constant curve I, II)
+NOT_MODELED = "not_modeled"  # the model has no value for the configured input (FR2: no crossing on the curve)
+NO_OPEN_VALVES = "no_open_valves"  # FR2 circuit with every zone valve closed: no circuit flow (requirement-65)
 REASONS = (
     NOT_READ, NOT_FITTED, NOT_USED, DISABLED_BY_SETTING, NOT_INSTALLED, WARMING_UP, CONDITIONS_NOT_MET,
     INPUT_UNAVAILABLE, NOT_CONFIGURED, NOT_CALIBRATED, CALIBRATION_MISMATCH, NO_COMPLETED_RUN, NO_COMPLETED_DISCHARGE,
-    NOT_MODELED,
+    NOT_MODELED, NO_OPEN_VALVES,
 )
 
 _ESTIMATED_KEYS = (
@@ -58,7 +59,7 @@ _ESTIMATED_KEYS = (
     "hc2_either_way_flow",  # ReturnEstimate mixer legs (requirement-51)
     "hc2_room_set_point",  # Hc2RoomSetPoint (requirement-53)
     "last_discharge_energy",  # BufferUseEvaluator.last.energy: assumed buffer volume (requirement-59)
-    "hc2_circuit_flow",  # hc2_pump.hc2_circuit_flow: FR2 curve from the manual charts (requirement-63)
+    "hc2_circuit_flow",  # hc2_pump.hc2_circuit_flow: measured FR2 model by open valves (requirement-65)
     "ground_heat",  # ground_loop.ground_heat: all of input 158 assumed to enter the refrigerant (requirement-61)
 )
 _COMPUTED_KEYS = (
