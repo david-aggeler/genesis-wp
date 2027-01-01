@@ -69,7 +69,8 @@ def test_every_derived_key_has_its_origin():
     tracker = RunTracker(WPE)
     tracker.add(datetime(2026, 1, 15, 12, tzinfo=ZURICH), False, 4, elapsed=0)
     computed = {*tracker.values, "last_restart_margin", "last_cold_tail_share", "median_restart_margin_today",
-                "median_cold_tail_share_today", "buffer_judgement", "curve_gap", "brine_temperature_difference"}
+                "median_cold_tail_share_today", "buffer_judgement", "curve_gap", "brine_temperature_difference",
+                "metered_power"}
     assert set(DERIVED_ORIGINS) == estimated | computed
     for model in MODEL_NAMES:
         for key in estimated:
