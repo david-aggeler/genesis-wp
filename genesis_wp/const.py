@@ -10,6 +10,10 @@ KEY_DATATYPE = 'datatype'
 # Declared only where a source documents it (WPE-I: Stiebel doc 372257-47978-0071 register table), or
 # through a source correction the owner decided, commented at the register (WPE-I: input 45).
 KEY_NOT_FITTED = 'not_fitted'
+# Raw value meaning "no valid reading" on a fitted sensor, per model: {MODEL_...: raw}. The library
+# reports None for it with the reason no_valid_reading; unlike KEY_NOT_FITTED it is never capability
+# evidence. Same declaration rule as KEY_NOT_FITTED (WPE-I: input 319, owner decision 2027-01-02).
+KEY_INVALID = 'invalid'
 # Condition under which a register carries a value, per model: {MODEL_...: (selector register, raw)}.
 # The library reports None unless the selector is in the same update and reads that raw value.
 # Declared only where a source documents the condition (WPE-I: Stiebel doc 372257-47978-0071).
@@ -1566,7 +1570,10 @@ REGISTERS = {
     ATTR_INPUT_EXPANSION_VALVE_OPENING_DEGREE:
         { KEY_ADDRESS: 315, KEY_REG_TYPE: REG_INPUT, KEY_SCALE: 100, KEY_DATATYPE: TYPE_UINT, MODEL_MEGA: False, MODEL_INVERTER: False, MODEL_CALIBRA_RXT: True, MODEL_STIEBEL_WPE_I_071: True, KEY_SOURCE: { MODEL_STIEBEL_WPE_I_071: SOURCE_MODEL_DOC }, KEY_UNIT: { MODEL_STIEBEL_WPE_I_071: UNIT_PERCENT }, KEY_KIND: { MODEL_STIEBEL_WPE_I_071: KIND_PERCENT } },
     ATTR_INPUT_INVERTER_TEMPERATURE:
-        { KEY_ADDRESS: 319, KEY_REG_TYPE: REG_INPUT, KEY_SCALE: 1, KEY_DATATYPE: TYPE_INT, MODEL_MEGA: False, MODEL_INVERTER: False, MODEL_CALIBRA_RXT: True, MODEL_STIEBEL_WPE_I_071: True, KEY_SOURCE: { MODEL_STIEBEL_WPE_I_071: SOURCE_MODEL_DOC }, KEY_UNIT: { MODEL_STIEBEL_WPE_I_071: UNIT_CELSIUS }, KEY_KIND: { MODEL_STIEBEL_WPE_I_071: KIND_TEMPERATURE } },
+        # Invalid value, owner decision 2027-01-02 (issue-46): neither source declares one for 30320; raw 200
+        # (200 °C, the Genesis not-fitted value after scaling) appeared only while the compressor stood still
+        # during a service visit, alternating with real readings. The sensor is fitted, so KEY_INVALID.
+        { KEY_ADDRESS: 319, KEY_REG_TYPE: REG_INPUT, KEY_SCALE: 1, KEY_DATATYPE: TYPE_INT, MODEL_MEGA: False, MODEL_INVERTER: False, MODEL_CALIBRA_RXT: True, MODEL_STIEBEL_WPE_I_071: True, KEY_INVALID: { MODEL_STIEBEL_WPE_I_071: 200 }, KEY_SOURCE: { MODEL_STIEBEL_WPE_I_071: SOURCE_MODEL_DOC }, KEY_UNIT: { MODEL_STIEBEL_WPE_I_071: UNIT_CELSIUS }, KEY_KIND: { MODEL_STIEBEL_WPE_I_071: KIND_TEMPERATURE } },
     ATTR_INPUT_KSM_FAN_TEST_STATUS:
         { KEY_ADDRESS: 413, KEY_REG_TYPE: REG_INPUT, KEY_SCALE: 1, KEY_DATATYPE: TYPE_INT, MODEL_MEGA: False, MODEL_INVERTER: False, MODEL_CALIBRA_RXT: False, MODEL_STIEBEL_WPE_I_071: True, KEY_SOURCE: { MODEL_STIEBEL_WPE_I_071: SOURCE_MODEL_DOC }, KEY_UNIT: { MODEL_STIEBEL_WPE_I_071: None }, KEY_KIND: { MODEL_STIEBEL_WPE_I_071: KIND_STATE },
           # Fan test status: Stiebel doc 372257-47978-0071 section 2.22 footnote *8

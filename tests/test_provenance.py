@@ -125,6 +125,17 @@ async def test_value_reason_not_fitted_and_not_read(start_emulator):
         partial.value_reason("no_such_register")
 
 
+# DHF-REQ: genesis-wp/requirement-60  DHF-TEST: genesis-wp/ac-304
+@pytest.mark.fixture
+async def test_value_reason_invalid_reading(start_emulator):
+    assert "no_valid_reading" in REASONS
+    emu = await start_emulator(PROFILE_615, overrides={("input_registers", 319): 200})
+    client = await updated(emu)
+    assert client.data[c.ATTR_INPUT_INVERTER_TEMPERATURE] is None
+    assert client.value_reason(c.ATTR_INPUT_INVERTER_TEMPERATURE) == "no_valid_reading"
+    assert client.value_reason(c.ATTR_INPUT_TAP_WATER_TOP_TEMPERATURE) == "not_installed"
+
+
 # DHF-REQ: genesis-wp/requirement-60  DHF-TEST: genesis-wp/ac-267
 @pytest.mark.unit
 def test_value_reason_before_any_update_is_not_read():

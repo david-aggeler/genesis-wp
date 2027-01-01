@@ -46,10 +46,11 @@ NO_COMPLETED_RUN = "no_completed_run"  # no compressor run completed today
 NO_COMPLETED_DISCHARGE = "no_completed_discharge"  # no buffer discharge phase completed (today)
 NOT_MODELED = "not_modeled"  # the model has no value for the configured input (FR2: no crossing on the curve)
 NO_OPEN_VALVES = "no_open_valves"  # FR2 circuit with every zone valve closed: no circuit flow (requirement-65)
+NO_VALID_READING = "no_valid_reading"  # a fitted sensor reads its declared invalid value (WPE-I input 319 raw 200)
 REASONS = (
     NOT_READ, NOT_FITTED, NOT_USED, DISABLED_BY_SETTING, NOT_INSTALLED, WARMING_UP, CONDITIONS_NOT_MET,
     INPUT_UNAVAILABLE, NOT_CONFIGURED, NOT_CALIBRATED, CALIBRATION_MISMATCH, NO_COMPLETED_RUN, NO_COMPLETED_DISCHARGE,
-    NOT_MODELED, NO_OPEN_VALVES,
+    NOT_MODELED, NO_OPEN_VALVES, NO_VALID_READING,
 )
 
 _ESTIMATED_KEYS = (
