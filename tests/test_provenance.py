@@ -65,7 +65,7 @@ def test_value_origin_rejects_unknown_input(model, key):
 @pytest.mark.unit
 def test_every_derived_key_has_its_origin():
     estimated = {"condenser_flow", "brine_flow", *RETURN_KEYS.values(), "hc2_room_set_point", "last_discharge_energy",
-                 "ground_heat"}
+                 "ground_heat", "hc2_circuit_flow"}
     tracker = RunTracker(WPE)
     tracker.add(datetime(2026, 1, 15, 12, tzinfo=ZURICH), False, 4, elapsed=0)
     computed = {*tracker.values, "last_restart_margin", "last_cold_tail_share", "median_restart_margin_today",
